@@ -1,0 +1,199 @@
+# The light Puffer Party client: one async task a bot, each holding one public room's WebSocket, in place of a Chrome a bot.
+# kio_mint.py (Chrome) passes the site's captcha once a guest and leaves the guest's two cookies (krillion-party-guest,
+# krillion-party-verified) in SPOOL for a bot, which renews its guest token by GET /api/party/token each minute
+# for the 12 hours the verified cookie lasts, then takes a new guest. A bot claims one room (io/claims/<code>), joins it
+# (POST party.krillion.io/rooms/<code>/join), waits for a seat when the room is full, and stays for the next game. It plays as
+# io_party.py does: up to 3 test answers a turn, then the lowest-tier answer known, nothing once one other player is left; it writes every
+# pass and reject of every player to io/party_answers_L<N>.jsonl. A bot sends no ready action ({type: ready} answers 400): where the
+# room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
+#   python kio_light.py K FIRST          K bots numbered FIRST on; their number picks the name (io/bot_names.json)
+# Bots start on an AR(1) path, n(t) = n(t-1) + (1 - PHI) * (K - n(t-1)) a minute (PHI 0.924: 95% of K by minute 38).
+import asyncio, json, os, re, sys, time, random, glob
+from curl_cffi.requests import AsyncSession
+from curl_cffi import CurlHttpVersion
+H = '/home/baspring/projects/independent/krillion/'
+sys.path.insert(0, H + 'io'); sys.path.insert(0, H)
+from io_common import answer_lists, key
+K, FIRST = int(sys.argv[1]), int(sys.argv[2]); HOURS = float(os.environ.get('HOURS', '2.8')); END = time.time() + HOURS * 3600
+PHI = float(os.environ.get('PHI', '0.924')); PROXY = os.environ.get('PROXY')  # e.g. socks5h://127.0.0.1:18091, an egress outside this node
+NOUNS = json.load(open(H + 'io/bot_names.json'))['nouns']
+TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 'Ys'] + json.load(open(H + 'names_test.json'))['names']
+LLMF = H + 'io/llm_answers.json'; CL = H + 'io/claims/'; os.makedirs(CL, exist_ok=True)
+L, M = answer_lists()
+TESTED = {}
+for f in glob.glob(H + 'io/party_answers_*.jsonl'):
+    for l in open(f, errors='replace'):
+        try: v = json.loads(l)
+        except ValueError: continue
+        if v.get('ours') and v.get('category'): TESTED.setdefault(key(v['category']), set()).add((v.get('sent') or v.get('answer') or '').lower())
+UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36'
+HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party', 'user-agent': UA}
+def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+SPOOL = os.environ.get('SPOOL', H + 'io/guest_spool')  # shared by every fleet job: one minter on a cluster address (guests work from any address)
+async def guest():
+    # the oldest unused guest kio_mint.py left in SPOOL, taken by rename so two bots never share one
+    while True:
+        for f in sorted(glob.glob(SPOOL + '/guest_*.json')):
+            t = f + '.taken'
+            try: os.rename(f, t)
+            except OSError: continue
+            g = json.load(open(t)); os.remove(t); return g
+        await asyncio.sleep(3)
+
+def claim(code, who):
+    f = CL + code
+    try:
+        if os.path.exists(f) and time.time() - os.path.getmtime(f) > 1200: os.remove(f)
+        fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY); os.write(fd, who.encode()); os.close(fd); return True
+    except OSError: return False
+def touch(code):
+    try: os.utime(CL + code)
+    except OSError: pass
+
+async def rooms(s):
+    out, cur = [], None
+    for _ in range(30):
+        r = await s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
+        if r.status_code != 200: break
+        d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
+        if not cur: break
+    return out
+
+class Bot:
+    def __init__(self, n):
+        self.n = n; i = 4 + n - 101 if n < 200 else 100 + n - 201; self.name = NOUNS[i % len(NOUNS)]
+        self.out = open(H + f'io/party_answers_L{n}.jsonl', 'a'); self.code = None
+    async def token(self):
+        r = await self.s.get('https://krillion.io/api/party/token', headers=HDR, timeout=20)
+        return r.json().get('token') if r.status_code == 200 else None
+    async def run(self):
+        while time.time() < END:
+            g = await guest(); t_guest = time.time()
+            # HTTP/1.1: the room WebSocket over HTTP/2 broke with curl error 16
+            async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None) as s:
+                self.s = s
+                for k, v in g.items(): s.cookies.set(k, v, domain='krillion.io')
+                while time.time() < END and time.time() - t_guest < 11.5 * 3600:
+                    try: await self.room_once()
+                    except Exception as e: log(self.name, 'room error', str(e)[:100]); await asyncio.sleep(10)
+    async def room_once(self):
+        # keep the claimed room; else claim the open room with the most players
+        if not self.code:
+            rs = await rooms(self.s); rs = [x for x in rs if x.get('phase') != 'over']
+            rs.sort(key=lambda x: (x['maxPlayers'] - x['players'] < 1, -x['players'], -x['maxPlayers']))
+            for x in rs:
+                if claim(x['code'], self.name): self.code = x['code']; break
+            if not self.code: await asyncio.sleep(30); return
+        tok = await self.token()
+        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
+        body = {'name': self.name, 'character': 'krill', 'seen': [], 'guestToken': tok}
+        if getattr(self, 'pk', None) and self.pk[0] == self.code: body['playerKey'] = self.pk[1]
+        r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
+        d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        if not d.get('playerKey'):
+            err = d.get('error') or r.status_code
+            if 'full' in str(err).lower():  # wait for a seat in the same room
+                if time.time() - getattr(self, 'lastfull', 0) > 120: log(self.name, self.code, 'full; waiting for a seat'); self.lastfull = time.time()
+                touch(self.code); await asyncio.sleep(90); return
+            if 'too many' in str(err).lower(): log(self.name, self.code, 'join refused', err, '; waiting 5 minutes'); await asyncio.sleep(300); return
+            log(self.name, self.code, 'join refused', err)
+            try: os.remove(CL + self.code)
+            except OSError: pass
+            self.code = None; await asyncio.sleep(5); return
+        me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code)
+        url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
+        ws = await self.s.ws_connect(url, headers=HDR)
+        st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
+        cid = [0]
+        async def act(a):
+            cid[0] += 1; await ws.send_str(json.dumps({'t': 'act', 'cid': f'{int(time.time() * 1000):x}-{cid[0]}', 'action': a}))
+        async def pinger():
+            while True:
+                await asyncio.sleep(15); await ws.send_str('{"t":"ping"}'); touch(self.code)
+        q = asyncio.Queue()
+        async def reader():
+            try:
+                while True: await q.put(await ws.recv_str())
+            except Exception as e: await q.put(None)
+        pt = asyncio.create_task(pinger()); rt = asyncio.create_task(reader())
+        try:
+            while time.time() < END:
+                try: msg = await asyncio.wait_for(q.get(), timeout=2)
+                except asyncio.TimeoutError: msg = ''
+                if msg is None: log(self.name, self.code, 'socket closed'); break
+                if msg:
+                    try: m = json.loads(msg)
+                    except ValueError: m = {}
+                    if not isinstance(m, dict): m = {}
+                    if m.get('t') not in ('snap', 'patch', 'pong'): log(self.name, 'frame', msg[:200])
+                    self.frame(m, st, me)
+                    if st.get('gone'): break
+                if st['holder'] == me and st['cat'] and time.time() - st['last'] > 1.3:
+                    a = self.choose(st, me)
+                    if a:
+                        st['last'] = time.time(); st['tried'].add(a.lower()); st['typed'] = a
+                        if a in TESTS: st['tt'] += 1; TESTED.setdefault(key(st['cat']), set()).add(a.lower())
+                        await act({'type': 'typing', 'text': a})
+                        await act({'type': 'submit', 'text': a, 'input': {'keys': 0, 'pastes': 0, 'other': 1, 'synthetic': 0, 'gaps': 0, 'mean': None, 'cv': None}})
+                if time.time() - st['act'] > 600: log(self.name, self.code, 'quiet 10 minutes; joining again'); break
+                if time.time() - st.get('said', 0) > 30:
+                    st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
+        finally:
+            pt.cancel(); rt.cancel()
+            try: await ws.close()
+            except Exception: pass
+    def frame(self, m, st, me):
+        p = m.get('room') if m.get('t') == 'snap' else (m.get('patch') or {})
+        s_ = p.get('set', p) if m.get('t') == 'patch' else p
+        if not isinstance(s_, dict): return
+        if 'phase' in s_: st['phase'] = s_['phase']
+        if isinstance(s_.get('players'), list):
+            st['alive'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
+            st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
+        if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
+        if 'holderId' in s_:
+            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0
+            st['holder'] = s_['holderId']
+        # an update changing the category can also report the old category's last answers: events before its 'category' event belong
+        # to the category before it
+        evs = p.get('events', []) or []; ecat = st['cat']
+        if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
+            st['cat'] = s_['category']['text']; st['used'] = set(); st['tried'] = set(); st['act'] = time.time()
+            if not any(e.get('kind') == 'category' for e in evs): ecat = st['cat']
+        else: ecat = st['cat']
+        for e in evs:
+            k = e.get('kind')
+            if k == 'category': ecat = st['cat']
+            if k == 'join': st['all'].add(e.get('playerId')); st['alive'].add(e.get('playerId'))
+            if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
+            if k == 'leave': st['all'].discard(e.get('playerId'))
+            if k in ('leave', 'kick') and e.get('playerId') == me: st['gone'] = True
+            if k in ('pass', 'reject') and m.get('t') != 'snap' and ecat and e.get('seq') not in st['seen']:
+                st['seen'].add(e.get('seq')); st['act'] = time.time()
+                a = e.get('answer') or e.get('text') or ''; who = e.get('from') if k == 'pass' else e.get('playerId'); (st['used'].add(a.lower()) if ecat == st['cat'] else None)
+                self.out.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'category': ecat, 'answer': a,
+                                           'tier': e.get('tier') if k == 'pass' else 'miss', 'why': e.get('why'), 'ours': who == me,
+                                           'sent': st.get('typed') if who == me else None, 'client': 'light'}, ensure_ascii=False) + '\n'); self.out.flush()
+    def choose(self, st, me):
+        if len(st['alive'] - {me}) <= 1: return None  # the last other player: let the puffer pop
+        q = st['cat']; done = TESTED.setdefault(key(q), set())
+        tests = [a for a in TESTS if a.lower() not in done] if st['tt'] < 3 else []
+        k, sc = M.best(q, 0.75)
+        llm = []
+        try: llm = json.load(open(LLMF)).get(key(q), [])
+        except Exception: pass
+        real = list(reversed(((L[k][1] if k else []) + llm) if sc >= 0.75 else (llm + (L[k][1] if k else []))))
+        c = [a for a in tests + real if a.lower() not in st['used'] and a.lower() not in st['tried']]
+        return c[0] if c else None
+
+async def main():
+    bots, n = [], 0.0
+    while time.time() < END:
+        n = n + (1 - PHI) * (K - n); want = min(K, round(n))
+        while len(bots) < want:
+            b = Bot(FIRST + len(bots)); bots.append(asyncio.create_task(b.run()))
+        log('bots', len(bots), 'of', K)
+        await asyncio.sleep(60)
+asyncio.run(main())
