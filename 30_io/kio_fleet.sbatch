@@ -21,7 +21,11 @@ case "$EGRESS" in
         $HOME/opt/warp/wireproxy -c $W/wg.conf > $W/wg.log 2>&1 & sleep 4; PROXY=socks5h://127.0.0.1:$P ;;
   # ts_up.sh sets its own P (tailscaled's SOCKS port), so the bridge's port is chosen after it
   tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & sleep 2; PROXY=socks5h://127.0.0.1:$Q ;;
-  exit:*) source $TSD/ts_up.sh; $TS set --exit-node=${EGRESS#exit:}; sleep 5; PROXY=socks5h://$TS_SOCKS ;;
+  # the exit route can take over a minute when a pool starts many tailscaled at once (2026-11-09: two Pixel groups got the node's own
+  # address 5 s after set --exit-node), so the address is asked up to 12 times, 5 s apart, until it is the exit node's
+  exit:*) source $TSD/ts_up.sh; PROXY=socks5h://$TS_SOCKS
+          for i in $(seq 12); do $TS set --exit-node=${EGRESS#exit:} 2>/dev/null; sleep 5; A=$(curl -s --max-time 15 --proxy $PROXY https://checkip.amazonaws.com)
+            [ -n "$A" ] && [[ "$A" != 18.13.54.* ]] && { [ -z "${REQUIRE:-}" ] || [[ "$A" == $REQUIRE* ]]; } && break; done ;;
   # an HTTP proxy the egress gateway lists by name (~/.cache/wb_broker/egresses.d/*: name, URL, address, kind, time, ok), read here so its password stays out of the job's command line
   gw:*) PROXY=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/*); [ -z "$PROXY" ] && { echo "gateway egress ${EGRESS#gw:} not listed or down"; exit 0; } ;;
   *) echo "unknown EGRESS $EGRESS"; exit 1 ;;
