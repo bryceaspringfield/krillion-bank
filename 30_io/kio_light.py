@@ -43,6 +43,18 @@ if os.environ.get('V6') == '1':
     from curl_cffi import CurlOpt
     a6 = socket.getaddrinfo('party.krillion.io', 443, socket.AF_INET6)[0][4][0]
     V6OPT = {CurlOpt.CONNECT_TO: [f'party.krillion.io:443:[{a6}]:443']}
+    # curl_cffi 0.16 builds a curl list only for headers and RESOLVE, and RESOLVE is ignored behind a proxy, which resolves the name
+    # itself; CONNECT_TO changes the proxy's CONNECT target, so it gets the same list treatment here
+    from curl_cffi import Curl
+    import curl_cffi.curl as _cc
+    _setopt = Curl.setopt
+    def _setopt_ct(self, option, value):
+        if option != CurlOpt.CONNECT_TO: return _setopt(self, option, value)
+        sl = getattr(self, '_connect_to', None) or _cc.ffi.NULL
+        for v in value: sl = _cc.lib.curl_slist_append(sl, v.encode() if isinstance(v, str) else v)
+        self._connect_to = sl
+        ret = _cc.lib._curl_easy_setopt(self._curl, option, sl); self._check_error(ret, 'setopt', option, value); return ret
+    Curl.setopt = _setopt_ct
 def reclaim():
     # a guest held by a job no longer running (guest_*.json.taken.<job>) goes back to SPOOL while its 12 hours last (its mtime is the mint time)
     try: live = set(subprocess.run(['squeue', '-u', os.environ.get('USER', ''), '-h', '-o', '%A'], capture_output=True, text=True, timeout=60).stdout.split())
