@@ -165,6 +165,10 @@ if IO_ONLY:
 # the answer validator (k_validate.py) reads the rows shown here and writes verdicts; an invalid answer leaves, a kept one takes its
 # display form (capitalization)
 os.makedirs(D + '.temp', exist_ok=True)
+# refused answers (tier 6) are not kept: an answer accepted anywhere has already taken its tier in add()
+nmiss = sum(1 for r in rows for x in r['a'] if x[0] == 6)
+for r in rows: r['a'] = [x for x in r['a'] if x[0] != 6]
+print('refused answers dropped', nmiss)
 json.dump([{'q': r['q'], 'a': [[x[0], x[1]] for x in r['a']]} for r in rows], open(D + '.temp/val_rows.json.t', 'w'), ensure_ascii=False)
 os.replace(D + '.temp/val_rows.json.t', D + '.temp/val_rows.json')
 VAL = json.load(open(D + '.temp/validate.json')) if os.path.exists(D + '.temp/validate.json') else {}

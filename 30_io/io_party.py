@@ -1,6 +1,6 @@
 # Plays unrated Quick Play games of krillion.io's Puffer Party (Chrome on Xvfb, profile io/profile_party<N>): when it holds the puffer
 # it types up to 3 test answers a turn, then the lowest-tier answer known, and nothing once one other player is left; it records every accepted answer (event
-# pass, with its tier) and refused answer (event reject) of every player to io/party_answers.jsonl. Rejoins Quick Play when removed.
+# pass, with its tier) of every player to 30_io/party_answers_<N>.jsonl (refused answers are not kept). Rejoins Quick Play when removed.
 import json, os, time, sys, threading, re, difflib
 from playwright.sync_api import sync_playwright
 from io_common import H, CLICK, launch, tick, key, answer_lists
@@ -85,9 +85,12 @@ def on_frame(payload):
             SEEN.add((S['room'], e.get('seq'))); S['act'] = time.time()
             a = e.get('answer') or e.get('text'); who = e.get('from') if k == 'pass' else e.get('playerId')
             if ecat == S['cat']: S['used'].add(a.lower())
-            OUT.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': S['room'], 'category': ecat, 'answer': a,
-                                  'tier': e.get('tier') if k == 'pass' else 'miss', 'why': e.get('why'), 'ours': who == S['me'],
-                                  'sent': S.get('typed') if who == S['me'] else None}) + '\n'); OUT.flush()
+            if k == 'pass':
+                OUT.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': S['room'], 'category': ecat, 'answer': a,
+                                      'tier': e.get('tier'), 'why': e.get('why'), 'ours': who == S['me'],
+                                      'sent': S.get('typed') if who == S['me'] else None}) + '\n'); OUT.flush()
+            elif who == S['me']:  # our own refused answer, kept only to skip tests already tried
+                TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': S.get('typed') or a, 'ours': True}) + '\n'); TF.flush()
             if who == S['me']: log('ours', k, a, e.get('tier') or e.get('why'))
         if k in ('out', 'leave') and e.get('playerId') == S['me']: S['removed'] = k == 'leave'
         if k in ('out', 'leave'): S.setdefault('alive', set()).discard(e.get('playerId'))
@@ -107,7 +110,8 @@ def on_resp(r):
 TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 'Ys'] + json.load(open(H + '10_quizlet/names_test.json'))['names']
 TURN_TESTS = 3
 TESTED = {}
-for _f in __import__('glob').glob(H + '30_io/party_answers_*.jsonl'):
+TF = open(H + f'30_io/party_tested_{N}.jsonl', 'a')
+for _f in __import__('glob').glob(H + '30_io/party_answers_*.jsonl') + __import__('glob').glob(H + '30_io/party_tested_*.jsonl'):
     for _l in open(_f, errors='replace'):
         try: _v = json.loads(_l)
         except ValueError: continue

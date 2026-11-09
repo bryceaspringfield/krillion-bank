@@ -4,7 +4,7 @@
 # for the 12 hours the verified cookie lasts, then takes a new guest. A bot claims one room (io/claims/<code>), joins it
 # (POST party.krillion.io/rooms/<code>/join), waits for a seat when the room is full, and stays for the next game. It plays as
 # io_party.py does: up to 3 test answers a turn, then the lowest-tier answer known, nothing once one other player is left; it writes every
-# pass and reject of every player to io/party_answers_L<N>.jsonl. A bot sends no ready action ({type: ready} answers 400): where the
+# accepted answer (pass) of every player to 30_io/party_answers_L<N>.jsonl; refused answers are not kept. A bot sends no ready action ({type: ready} answers 400): where the
 # room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
 #   python kio_light.py K FIRST          K bots numbered FIRST on; their number picks the name (io/bot_names.json)
 # Bots start on an AR(1) path, n(t) = n(t-1) + (1 - PHI) * (K - n(t-1)) a minute (PHI 0.924: 95% of K by minute 38).
@@ -21,7 +21,9 @@ TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 
 LLMF = H + '30_io/llm_answers.json'; CL = H + '30_io/claims/'; os.makedirs(CL, exist_ok=True)
 L, M = answer_lists()
 TESTED = {}
-for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
+# our own refused answers go to party_tested_<FIRST>.jsonl, read only to skip tests already tried; the answer files keep accepted answers only
+TF = open(H + f'30_io/party_tested_{FIRST}.jsonl', 'a')
+for f in glob.glob(H + '30_io/party_answers_*.jsonl') + glob.glob(H + '30_io/party_tested_*.jsonl'):
     for l in open(f, errors='replace'):
         try: v = json.loads(l)
         except ValueError: continue
@@ -173,9 +175,12 @@ class Bot:
             if k in ('pass', 'reject') and m.get('t') != 'snap' and ecat and e.get('seq') not in st['seen']:
                 st['seen'].add(e.get('seq')); st['act'] = time.time()
                 a = e.get('answer') or e.get('text') or ''; who = e.get('from') if k == 'pass' else e.get('playerId'); (st['used'].add(a.lower()) if ecat == st['cat'] else None)
-                self.out.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'category': ecat, 'answer': a,
-                                           'tier': e.get('tier') if k == 'pass' else 'miss', 'why': e.get('why'), 'ours': who == me,
-                                           'sent': st.get('typed') if who == me else None, 'client': 'light'}, ensure_ascii=False) + '\n'); self.out.flush()
+                if k == 'pass':
+                    self.out.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'category': ecat, 'answer': a,
+                                               'tier': e.get('tier'), 'why': e.get('why'), 'ours': who == me,
+                                               'sent': st.get('typed') if who == me else None, 'client': 'light'}, ensure_ascii=False) + '\n'); self.out.flush()
+                elif who == me:
+                    TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
     def choose(self, st, me):
         if len(st['alive'] - {me}) <= 1: return None  # the last other player: let the puffer pop
         q = st['cat']; done = TESTED.setdefault(key(q), set())
