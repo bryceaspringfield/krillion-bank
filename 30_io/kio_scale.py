@@ -79,3 +79,36 @@ for n in range(max(mints + [1]) + 1, max(mints + [1]) + 1 + (min(4, MINT_MAX - l
     r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '2', '--mem=4G', '--export=ALL', '-J', f'krill_mint_{n}', '--dependency=singleton',
                         H + '30_io/kio_mint.sbatch'], capture_output=True, text=True)
     log('minter', n, (r.stdout.strip().splitlines() or [''])[-1])
+
+# Copied names, checked after 30 minutes: from the first fleet join under a copied name (a name ending in a digit; nouns have none),
+# compare copied and noun joins in the running jobs' logs; when copied names have 30 joins, no more name refusals than 2% of their
+# tries, and bans or removals at most 1.5 times the nouns' share plus 2 points, write 'copy' to 30_io/names/mode.
+NAMES = H + '30_io/names/'; os.makedirs(NAMES, exist_ok=True)
+def mode():
+    try: return open(NAMES + 'mode').read().strip()
+    except OSError: return 'mix'
+if mode() != 'copy':
+    ev = []
+    for jid, name, state in fleet:
+        try: txt = open(LOGS + f'kio_fleet_{jid}.log', errors='replace').read()
+        except OSError: continue
+        day = time.strftime('%Y-%m-%d ')
+        for line in txt.splitlines():
+            m = re.match(r'(\d\d:\d\d:\d\d) \S+ (?:\S+ )?(joined \S+|join refused (.*)|removed; a fresh seat) as (.+)$', line)
+            if m: ev.append((day + m.group(1), m.group(2), m.group(3) or '', m.group(4)))
+    copied = [e for e in ev if e[3][-1:].isdigit()]
+    if copied and not os.path.exists(NAMES + 'mix_since'): open(NAMES + 'mix_since', 'w').write(min(e[0] for e in copied))
+    since = open(NAMES + 'mix_since').read().strip() if os.path.exists(NAMES + 'mix_since') else None
+    if since:
+        ev = [e for e in ev if e[0] >= since]
+        def stats(es):
+            j = sum(e[1].startswith('joined') for e in es); nm = sum('name' in e[2].lower() for e in es)
+            bad = sum(e[1].startswith('removed') or 'banned' in e[2].lower() or 'removed you' in e[2].lower() for e in es)
+            tries = j + sum(e[1].startswith('join refused') for e in es)
+            return j, nm, bad, tries
+        cj, cn, cb, ct = stats([e for e in ev if e[3][-1:].isdigit()]); nj, nn, nb, nt = stats([e for e in ev if not e[3][-1:].isdigit()])
+        mins = (time.time() - time.mktime(time.strptime(since, '%Y-%m-%d %H:%M:%S'))) / 60
+        ok = mins >= 30 and cj >= 30 and cn <= 0.02 * max(ct, 1) and cb / max(cj, 1) <= 1.5 * nb / max(nj, 1) + 0.02
+        log('names since', since, f'({mins:.0f} min): copied joins {cj}, name refusals {cn} of {ct} tries, bans/removals {cb};',
+            f'nouns joins {nj}, name refusals {nn} of {nt}, bans/removals {nb}', '-> copy only' if ok else '')
+        if ok: open(NAMES + 'mode', 'w').write('copy\n')

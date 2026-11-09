@@ -99,17 +99,30 @@ async def rooms(s):
         if not cur: break
     return out
 
-# Display names: half the fresh joins use the bot's top noun, half a real player's name seen in any room (names ending in a digit
-# left out, which keeps copies of copies out) with one random digit appended; a rejoin with the playerKey keeps the room's name.
+# Display names: a fresh join takes a real player's name seen in any room (names ending in a digit left out, which keeps copies of
+# copies out) with one random digit appended, or the bot's top noun. The mode file 30_io/names/mode says 'copy' (always a copied name)
+# or anything else (half and half); kio_scale.py writes 'copy' after 30 minutes of copied names doing as well as nouns. Every name seen
+# is logged once a job to 30_io/names/seen_<FIRST>.txt, and a starting job reads all of those files. A rejoin keeps the room's name.
+NAMES = H + '30_io/names/'; os.makedirs(NAMES, exist_ok=True)
 SEEN_NAMES = []; SEEN_SET = set(); NOUN_SET = {x.lower() for x in NOUNS}
-def note_name(nm):
+SEENF = open(NAMES + f'seen_{FIRST}.txt', 'a')
+def note_name(nm, write=True):
     if not isinstance(nm, str): return
     nm = nm.strip()
     if not nm or len(nm) > 15 or nm[-1].isdigit() or nm.lower() in NOUN_SET or nm in SEEN_SET: return
     SEEN_SET.add(nm); SEEN_NAMES.append(nm)
-    if len(SEEN_NAMES) > 5000: SEEN_SET.discard(SEEN_NAMES.pop(0))
+    if write: SEENF.write(nm + '\n'); SEENF.flush()
+for _f in glob.glob(NAMES + 'seen_*.txt'):
+    for _l in open(_f, errors='replace'): note_name(_l.rstrip('\n'), write=False)
+MODE = {'t': 0.0, 'v': 'mix'}
+def name_mode():
+    if time.time() - MODE['t'] > 60:
+        try: MODE['v'] = open(NAMES + 'mode').read().strip()
+        except OSError: MODE['v'] = 'mix'
+        MODE['t'] = time.time()
+    return MODE['v']
 def pick_name(noun):
-    if SEEN_NAMES and random.random() < 0.5: return random.choice(SEEN_NAMES) + str(random.randint(0, 9))
+    if SEEN_NAMES and (name_mode() == 'copy' or random.random() < 0.5): return random.choice(SEEN_NAMES) + str(random.randint(0, 9))
     return noun
 
 class Bot:
@@ -163,10 +176,10 @@ class Bot:
             if 'too many' in str(err).lower(): touch(self.code); return  # join_result paused the job's joins; keep the claim
             # an idle kick or a host's removal refuses the old playerKey only: a fresh join takes a new seat in the same room
             if ('kicked' in str(err).lower() or 'removed you' in str(err).lower()) and 'playerKey' in body:
-                self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat'); return
+                self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat', 'as', self.jname); return
             if 'expired' in str(err).lower(): touch(self.code); return  # a stale token: the next try fetches a new one
             if 'full' in str(err).lower(): FULL[self.code] = time.time(); log(self.name, self.code, 'full; another room')
-            log(self.name, self.code, 'join refused', err)
+            log(self.name, self.code, 'join refused', err, 'as', self.jname)
             try: os.remove(CL + self.code)
             except OSError: pass
             self.code = None; await asyncio.sleep(5); return
