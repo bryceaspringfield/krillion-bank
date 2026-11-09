@@ -1,11 +1,12 @@
 # Scales the Puffer Party fleet to the addresses it can use: every 15 minutes (kio_scale.sbatch) it reads the egress gateway's list
 # (~/.cache/wb_broker/egresses.d/*: name, URL, address, kind, time, ok) and submits a kio_fleet.sbatch job (EGRESS=gw:<name>, K bots)
 # for each working egress whose address no running fleet job uses yet, e.g. an Oracle VM once it launches or a phone back on Wi-Fi;
-# and it adds a guest minter (kio_mint.sbatch) while the guest spool is empty, up to MINT_MAX.
+# and it adds guest minters (kio_mint.sbatch) while the guest spool holds under 100 guests, up to MINT_MAX.
 import glob, os, re, subprocess, time
 H = '/home/baspring/projects/independent/krillion/'
 LOGS = H + '99_overall/output/logs/'
-K = int(os.environ.get('K', '30')); PHI = os.environ.get('PHI', '0.8')  # PHI 0.8: a new job's bots reach 95% in about 13 minutes; MINT_MAX = int(os.environ.get('MINT_MAX', '40'))
+K = int(os.environ.get('K', '30')); PHI = os.environ.get('PHI', '0.8')  # PHI 0.8: a new job's bots reach 95% in about 13 minutes
+MINT_MAX = int(os.environ.get('MINT_MAX', '60'))
 AUTOSUB = ['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable', '--requeue']  # --requeue admits mit_preemptable, whose idle cores start a job at once while the Sloan partitions are full (2026-11-09: fleet jobs estimated to start Nov 13)
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
@@ -79,7 +80,7 @@ for addr, js in sorted(addr_jobs.items()):
 spool = len(glob.glob(H + '30_io/guest_spool/guest_*.json'))
 mints = sorted(int(j[1].rsplit('_', 1)[1]) if j[1] != 'krill_mint' else 1 for j in jobs if j[1].startswith('krill_mint'))
 log('spool', spool, 'minters', len(mints))
-for n in range(max(mints + [1]) + 1, max(mints + [1]) + 1 + (min(4, MINT_MAX - len(mints)) if spool == 0 else 0)):  # up to 4 a run while the spool is empty
+for n in range(max(mints + [1]) + 1, max(mints + [1]) + 1 + (min(4, MINT_MAX - len(mints)) if spool < 100 else 0)):  # up to 4 a run while the spool holds under 100 guests (40 IPv6 jobs added 1,200 bots, 2026-11-09)
     r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '2', '--mem=4G', '--export=ALL', '-J', f'krill_mint_{n}', '--dependency=singleton',
                         H + '30_io/kio_mint.sbatch'], capture_output=True, text=True)
     log('minter', n, (r.stdout.strip().splitlines() or [''])[-1])
