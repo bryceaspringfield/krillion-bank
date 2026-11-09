@@ -440,7 +440,8 @@ class Bot:
         # seats of ours do not count as opponents: with one real player left, every bot of ours in the room lets its time run out
         if len(st['alive'] - {me} - ours()) <= 1: return self.dud(st)
         q = st['cat']; done = TESTED.setdefault(key(q), set())
-        tests = [a for a in TESTS if a.lower() not in done] if st['tt'] < 3 else []
+        # the name probes (TESTS) are off since 2026-11-09: each sent a word no category accepts, in view of the room
+        tests = []
         k, sc = M.best(q, 0.75)
         llm = []
         try: llm = json.load(open(LLMF)).get(key(q), [])

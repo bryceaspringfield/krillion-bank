@@ -33,12 +33,19 @@ def answer_lists():
     for l in open(H + '30_io/io_bank.jsonl'):
         v = json.loads(l)
         for t, a, sc in v['answers']: add(v['text'], a, t + 10, 'io')
+    # a multiplayer answer joins only once accepted in 2 rooms or more for the category: an answer recorded at a category change was
+    # filed under the next category (2026-11-09: Bean, France, and cardboard under a racquet-sport category, each once, in one room)
+    T = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0}
+    P = {}
     for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
         for l in open(f, errors='replace'):
             try: v = json.loads(l)
             except ValueError: continue
-            T = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0}
-            if v.get('tier') in T and v.get('category'): add(v['category'], v['answer'], T[v['tier']] + 10, 'party')
+            if v.get('tier') in T and v.get('category') and v.get('answer'):
+                r = P.setdefault((key(v['category']), v['answer'].lower()), [v['category'], v['answer'], T[v['tier']] + 10, set()])
+                r[3].add(v.get('room'))
+    for q, a, t, rooms in P.values():
+        if len(rooms) >= 2: add(q, a, t, 'party')
     for f in sorted(glob.glob(H + '10_quizlet/bank*.jsonl')):
         for l in open(f):
             r = json.loads(l)
