@@ -97,18 +97,28 @@ def setup():
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
 threading.Thread(target=lister, daemon=True).start()
-EVERY = 20
+EVERY = 20; LAST = [0]
 while time.time() < END:
     t0 = time.time()
     try:
         d = build()
         if d:
             json.dump(d, open(REPO + 'live.json.t', 'w'), separators=(',', ':')); os.replace(REPO + 'live.json.t', REPO + 'live.json')
-            # rooms/<CODE>.json: the seated bot's view of each room, read by watch.html; files of rooms no longer seated are removed
-            os.makedirs(REPO + 'rooms', exist_ok=True)
-            for f in os.listdir(REPO + 'rooms'):
-                if f[:-5] not in VIEWS: os.remove(REPO + 'rooms/' + f)
-            for code, v in VIEWS.items(): json.dump(v, open(REPO + f'rooms/{code}.json', 'w'), separators=(',', ':'), ensure_ascii=False)
+            # raw.githubusercontent.com serves each path from a 5-minute cache whatever the query string (2026-11-09: a copy 93 s old and
+            # aging while pushes went out every 20 s), so every push writes new paths, which no cache holds: s/<slot>.json (the rooms) and
+            # s/<slot>_<letter>.json (the seated bots' views of the rooms whose code starts with the letter, read by watch.html), slot
+            # being the time in 20 s units; a slot the loop skipped gets a copy, and slots over 3 minutes old are removed
+            import shutil
+            if os.path.isdir(REPO + 'rooms'): shutil.rmtree(REPO + 'rooms')
+            os.makedirs(REPO + 's', exist_ok=True)
+            slot = int(time.time()) // 20; by = {}
+            for code, v in VIEWS.items(): by.setdefault(code[:1], {})[code] = v
+            for k in range(max(LAST[0] + 1, slot - 3) if LAST[0] else slot, slot + 1):
+                shutil.copyfile(REPO + 'live.json', REPO + f's/{k}.json')
+                for L in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ': json.dump(by.get(L, {}), open(REPO + f's/{k}_{L}.json', 'w'), separators=(',', ':'), ensure_ascii=False)
+            LAST[0] = slot
+            for f in os.listdir(REPO + 's'):
+                if int(f.split('.')[0].split('_')[0]) < slot - 9: os.remove(REPO + 's/' + f)
             git('add', '-A', '.')
             # one commit only: the branch holds the newest state and no history
             r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M:%S ET'))
