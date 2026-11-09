@@ -337,6 +337,19 @@ class Bot:
                     if st['missing'] >= 4 and time.time() - st.get('rx', time.time()) > 90:
                         log(self.name, self.code, 'gone from the room list; another room'); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
+                # the lobby buttons of the site's room page (read from its bundle, 2026-11-09): after a game each player sends 'again'
+                # (JOIN NEXT GAME) or stays not ready and out of the next game, and the host (hostId) sends 'start' (WAKE THE PUFFER) once
+                # 2 ready, connected players are in; bots sent neither, so a bot left as host waited for itself, and a bot after a game
+                # sat in the room unready (UHZL: hughjass5 shown seated, absent from the game). The host bot starts with 3 ready players
+                # (no 2-player game: the bot runs out its time as the second-to-last player) once the room is full or the ready count has
+                # held for 20 s; a matchmaking table (queue) starts itself
+                if st['phase'] in ('lobby', 'over') and st.get('me_ready') is False and time.time() - st.get('again_t', 0) > 10:
+                    st['again_t'] = time.time(); await act({'type': 'again'}); log(self.name, self.code, 'ready for the next game')
+                if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
+                    nr = len(st.get('ready', ()))
+                    if nr != st.get('nr'): st['nr'], st['nr_t'] = nr, time.time()
+                    if nr >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 20) and time.time() - st.get('start_t', 0) > 15:
+                        st['start_t'] = time.time(); await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
@@ -359,6 +372,12 @@ class Bot:
                 if isinstance(x, dict) and x.get('id'): st.setdefault('names', {})[x['id']] = (self.jname if x['id'] == me else x.get('name') or '?')
             st['alive'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
             st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
+            st['ready'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('ready') is not False and x.get('connected') and not x.get('removed')}
+            for x in s_['players']:
+                if isinstance(x, dict) and x.get('id') == me: st['me_ready'] = x.get('ready')
+        if 'hostId' in s_: st['host'] = s_['hostId']
+        if 'queue' in s_: st['queue'] = s_['queue']
+        if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
             if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0; st['dud'] = False
