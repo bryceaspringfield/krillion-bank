@@ -85,10 +85,10 @@ def join_result(ok, toomany):
 FULL = {}  # room code -> time a join found it full; the job's bots skip it for 10 minutes
 # the room list, read once every 20 s a job and shared by its bots
 RL = {'t': 0.0, 'rooms': [], 'lock': None}
-async def rooms_cached(s):
+async def rooms_cached(s, age=20):
     if RL['lock'] is None: RL['lock'] = asyncio.Lock()
     async with RL['lock']:
-        if time.time() - RL['t'] > 20: RL['rooms'] = await rooms(s); RL['t'] = time.time()
+        if time.time() - RL['t'] > age: RL['rooms'] = await rooms(s); RL['t'] = time.time()
     return RL['rooms']
 async def rooms(s):
     out, cur = [], None
@@ -161,7 +161,16 @@ class Bot:
                 try: os.remove(CL + self.code)
                 except OSError: pass
                 self.code = None; self.pk = None; return
-        await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
+        last0 = GATE['last']; await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
+        # the wait can last 90 s, in which a room often fills or ends (2026-11-09 13:05-13:16 ET: 310 full and 229 gone of 1,379 tries):
+        # check the room against a list at most 8 s old, and on a full or ended room give the slot back without a join
+        if not self.pk or self.pk[0] != self.code:
+            x = next((x for x in await rooms_cached(self.s, 8) if x['code'] == self.code), None)
+            if not x or x.get('phase') == 'over' or x['players'] >= x['maxPlayers']:
+                GATE['last'] = last0
+                try: os.remove(CL + self.code)
+                except OSError: pass
+                self.code = None; return
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
@@ -179,6 +188,8 @@ class Bot:
                 self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat', 'as', self.jname); return
             if 'expired' in str(err).lower(): touch(self.code); return  # a stale token: the next try fetches a new one
             if 'full' in str(err).lower(): FULL[self.code] = time.time(); log(self.name, self.code, 'full; another room')
+            # this guest still sits in another room, which keeps it until an idle kick: the bot takes a fresh guest from the spool
+            if 'already in a lobby' in str(err).lower(): self.newguest = True
             log(self.name, self.code, 'join refused', err, 'as', self.jname)
             try: os.remove(CL + self.code)
             except OSError: pass
