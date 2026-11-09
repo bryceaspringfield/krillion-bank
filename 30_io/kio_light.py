@@ -99,6 +99,19 @@ async def rooms(s):
         if not cur: break
     return out
 
+# Display names: half the fresh joins use the bot's top noun, half a real player's name seen in any room (names ending in a digit
+# left out, which keeps copies of copies out) with one random digit appended; a rejoin with the playerKey keeps the room's name.
+SEEN_NAMES = []; SEEN_SET = set(); NOUN_SET = {x.lower() for x in NOUNS}
+def note_name(nm):
+    if not isinstance(nm, str): return
+    nm = nm.strip()
+    if not nm or len(nm) > 15 or nm[-1].isdigit() or nm.lower() in NOUN_SET or nm in SEEN_SET: return
+    SEEN_SET.add(nm); SEEN_NAMES.append(nm)
+    if len(SEEN_NAMES) > 5000: SEEN_SET.discard(SEEN_NAMES.pop(0))
+def pick_name(noun):
+    if SEEN_NAMES and random.random() < 0.5: return random.choice(SEEN_NAMES) + str(random.randint(0, 9))
+    return noun
+
 class Bot:
     def __init__(self, n):
         self.n = n; i = 4 + n - 101 if n < 200 else 100 + n - 201; self.name = NOUNS[i % len(NOUNS)]
@@ -139,7 +152,8 @@ class Bot:
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
-        body = {'name': self.name, 'character': 'krill', 'seen': [], 'guestToken': tok}
+        if not (getattr(self, 'pk', None) and self.pk[0] == self.code and getattr(self, 'jname', None)): self.jname = pick_name(self.name)
+        body = {'name': self.jname, 'character': 'krill', 'seen': [], 'guestToken': tok}
         if getattr(self, 'pk', None) and self.pk[0] == self.code: body['playerKey'] = self.pk[1]
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
@@ -156,7 +170,7 @@ class Bot:
             try: os.remove(CL + self.code)
             except OSError: pass
             self.code = None; await asyncio.sleep(5); return
-        me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code)
+        me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code, 'as', self.jname)
         url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
         ws = await self.s.ws_connect(url, headers=HDR)
         st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
@@ -219,6 +233,8 @@ class Bot:
         if not isinstance(s_, dict): return
         if 'phase' in s_: st['phase'] = s_['phase']
         if isinstance(s_.get('players'), list):
+            for x in s_['players']:
+                if isinstance(x, dict) and x.get('id') != me: note_name(x.get('name'))
             st['alive'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
             st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
