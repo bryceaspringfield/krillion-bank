@@ -184,11 +184,9 @@ class Bot:
                         if a in TESTS: st['tt'] += 1; TESTED.setdefault(key(st['cat']), set()).add(a.lower())
                         await act({'type': 'typing', 'text': a})
                         await act({'type': 'submit', 'text': a, 'input': {'keys': 0, 'pastes': 0, 'other': 1, 'synthetic': 0, 'gaps': 0, 'mean': None, 'cv': None}})
-                if time.time() - st['act'] > 600:  # a room with no answer in 10 minutes is left for a room with players
-                    log(self.name, self.code, 'quiet 10 minutes; another room')
-                    try: os.remove(CL + self.code)
-                    except OSError: pass
-                    self.code = None; break
+                # a room with no answer in 10 minutes is joined again with the playerKey: the site seats a guest in one lobby
+                # at a time ('already in a lobby'), so the bot keeps its room until the room is gone
+                if time.time() - st['act'] > 600: log(self.name, self.code, 'quiet 10 minutes; joining again'); break
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
