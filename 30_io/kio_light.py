@@ -55,6 +55,8 @@ if os.environ.get('V6') == '1':
         self._connect_to = sl
         ret = _cc.lib._curl_easy_setopt(self._curl, option, sl); self._check_error(ret, 'setopt', option, value); return ret
     Curl.setopt = _setopt_ct
+def running(j, live):  # a job id is running if Slurm lists it, or, for a pool group (<pool job>_<group>), its pool job
+    return j in live or j.split('_')[0] in live
 def reclaim():
     # a guest held by a job no longer running (guest_*.json.taken.<job>) goes back to SPOOL while its 12 hours last (its mtime is the mint time)
     try: live = set(subprocess.run(['squeue', '-u', os.environ.get('USER', ''), '-h', '-o', '%A'], capture_output=True, text=True, timeout=60).stdout.split())
@@ -64,7 +66,7 @@ def reclaim():
     for f in glob.glob(SPOOL + '/guest_*.json.taken.*'):
         j = f.rsplit('.', 1)[1]
         try:
-            if j in live: continue
+            if running(j, live): continue
             if time.time() - os.path.getmtime(f) > 11 * 3600: os.remove(f); continue
             os.rename(f, f.split('.taken.')[0]); n += 1
         except OSError: pass
@@ -129,10 +131,9 @@ async def rooms(s):
         if not cur: return out, True
     return out, False
 
-# Display names: a fresh join takes a real player's name seen in any room (names ending in a digit left out, which keeps copies of
-# copies out) with one random digit appended, or the bot's top noun. The mode file 30_io/names/mode says 'copy' (always a copied name)
-# or anything else (half and half); kio_scale.py writes 'copy' after 30 minutes of copied names doing as well as nouns. Every name seen
-# is logged once a job to 30_io/names/seen_<FIRST>.txt, and a starting job reads all of those files. A rejoin keeps the room's name.
+# Display names: a fresh join takes the bot's top noun 21.18% of the time (NOUN_SHARE), else a real player's name seen in any room
+# (names ending in a digit left out, which keeps most copies of copies out), with one random digit appended half the time. Every name
+# seen is logged once a job to 30_io/names/seen_<FIRST>.txt, and a starting job reads all of those files. A rejoin keeps the room's name.
 NAMES = H + '30_io/names/'; os.makedirs(NAMES, exist_ok=True)
 SEEN_NAMES = []; SEEN_SET = set(); NOUN_SET = {x.lower() for x in NOUNS}
 SEENF = open(NAMES + f'seen_{FIRST}.txt', 'a')
@@ -151,9 +152,10 @@ def name_mode():
         except OSError: MODE['v'] = 'mix'
         MODE['t'] = time.time()
     return MODE['v']
+NOUN_SHARE = 0.2118  # 2026-11-09: a top noun 21.18% of the time; else a real player's name, with one random digit appended half the time
 def pick_name(noun):
-    if SEEN_NAMES and (name_mode() == 'copy' or random.random() < 0.5): return random.choice(SEEN_NAMES) + str(random.randint(0, 9))
-    return noun
+    if not SEEN_NAMES or random.random() < NOUN_SHARE: return noun
+    return random.choice(SEEN_NAMES) + (str(random.randint(0, 9)) if random.random() < 0.5 else '')
 
 class Bot:
     def __init__(self, n):
@@ -205,7 +207,9 @@ class Bot:
             # rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
             rs = [x for x in rs if x.get('phase') != 'over' and x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
-            rs.sort(key=lambda x: (x.get('phase') != 'lobby', x['maxPlayers'] - x['players'] < 2, -x['players']))
+            # the room closest to full first (2026-11-09: a fuller room starts sooner, with less waiting for players), a lobby before a
+            # running round at the same fill, then the larger room
+            rs.sort(key=lambda x: (-x['players'] / x['maxPlayers'], x.get('phase') != 'lobby', -x['players']))
             for x in rs:
                 if claim(x['code'], self.who): self.code = x['code']; break
             if not self.code: GATE['last'] = last0; await asyncio.sleep(30); return
@@ -246,10 +250,11 @@ class Bot:
         await self.play(d, tok)
     async def play(self, d, tok):
         me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code, 'as', self.jname)
-        self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time())}
+        self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time()), 'pid': me, 'pk': pk}; code0 = self.code
         url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
         ws = await self.s.ws_connect(url, headers=HDR)
         st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
+        self.st, self.me = st, me
         cid = [0]
         async def act(a):
             cid[0] += 1; await ws.send_str(json.dumps({'t': 'act', 'cid': f'{int(time.time() * 1000):x}-{cid[0]}', 'action': a}))
@@ -317,6 +322,10 @@ class Bot:
             self.seat = None; pt.cancel(); rt.cancel()
             try: await ws.close()
             except Exception: pass
+            # a seat left behind stays in the room as an idle player until the site kicks it, and counted as an opponent (2026-11-09:
+            # SQSV held a seat of a bot whose socket never opened beside a live bot, and the two kept the last real player from winning)
+            if (self.code != code0 or getattr(self, 'newguest', False)) and time.time() < END:
+                await leave_seat(self.s, code0, pk); log(self.name, code0, 'left the seat')
     def frame(self, m, st, me):
         p = m.get('room') if m.get('t') == 'snap' else (m.get('patch') or {})
         s_ = p.get('set', p) if m.get('t') == 'patch' else p
@@ -325,6 +334,8 @@ class Bot:
         if isinstance(s_.get('players'), list):
             for x in s_['players']:
                 if isinstance(x, dict) and x.get('id') != me: note_name(x.get('name'))
+            for x in s_['players']:
+                if isinstance(x, dict) and x.get('id'): st.setdefault('names', {})[x['id']] = (self.jname if x['id'] == me else x.get('name') or '?')
             st['alive'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
             st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
@@ -340,6 +351,11 @@ class Bot:
         else: ecat = st['cat']
         for e in evs:
             k = e.get('kind')
+            if k in ('pass', 'reject', 'out', 'join', 'leave', 'kick', 'category') and e.get('seq') not in st.setdefault('fseen', set()):
+                st['fseen'].add(e.get('seq')); who = e.get('from') if k == 'pass' else e.get('playerId')
+                if k == 'join' and e.get('name'): st.setdefault('names', {})[who] = e.get('name')
+                txt = (s_.get('category') or {}).get('text', '') if k == 'category' and isinstance(s_.get('category'), dict) else (e.get('answer') or e.get('text') or '')
+                st.setdefault('feed', []).append([time.strftime('%H:%M:%S'), st.get('names', {}).get(who, '') if who else '', k, txt[:80]]); st['feed'] = st['feed'][-15:]
             if k == 'category': ecat = st['cat']
             if k == 'join': st['all'].add(e.get('playerId')); st['alive'].add(e.get('playerId'))
             if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
@@ -357,7 +373,8 @@ class Bot:
     def choose(self, st, me):
         # with one other player left, or no answer left, a turn of ours sends a word the game refuses: the bot loses the turn instead
         # of idling, since an idle turn gets the bot kicked from the room (554 rejoins in 50 minutes, 2026-11-09)
-        if len(st['alive'] - {me}) <= 1: return self.dud(st)
+        # seats of ours do not count as opponents: with one real player left, every bot of ours in the room lets its time run out
+        if len(st['alive'] - {me} - ours()) <= 1: return self.dud(st)
         q = st['cat']; done = TESTED.setdefault(key(q), set())
         tests = [a for a in TESTS if a.lower() not in done] if st['tt'] < 3 else []
         k, sc = M.best(q, 0.75)
@@ -372,18 +389,65 @@ class Bot:
         st['dud'] = True; return 'zq' + ''.join(random.choice('xvkqj') for _ in range(5))
 
 BOTS = []
-STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True)
-async def status():  # every 20 s: 30_io/status/<JOB>.json lists each seated bot's room and display name
+STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True); os.chmod(STATUS, 0o700)
+async def leave_seat(s, code, pk):  # the page's own leave: POST /rooms/<code>/act {type: leave} with the seat's key, no token needed
+    try: await s.post(f'https://party.krillion.io/rooms/{code}/act', json={'playerKey': pk, 'action': {'type': 'leave'}}, headers=HDR, timeout=10)
+    except Exception: pass
+OURS = {'t': 0.0, 'ids': set()}
+def ours():  # player ids of every seat of ours, from the running jobs' status files, read at most every 15 s
+    if time.time() - OURS['t'] > 15:
+        ids = set()
+        for f in glob.glob(STATUS + '*.json'):
+            try:
+                d = json.load(open(f))
+                if time.time() - d['t'] < 120: ids |= {b['pid'] for b in d['bots'] if b.get('pid')}
+            except (OSError, ValueError, KeyError): pass
+        OURS['t'], OURS['ids'] = time.time(), ids
+    return OURS['ids']
+async def leave_ended():
+    # seats recorded by ended jobs (cancelled, timed out, or killed) are released: each file is claimed by a rename, so one job does it
+    run = set(subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-o', '%i'], capture_output=True, text=True).stdout.split())
+    seats = []
+    for f in glob.glob(STATUS + '*.json'):
+        j = os.path.basename(f)[:-5]
+        if j == JOB or running(j, run) or not run: continue
+        try: os.rename(f, f + '.left'); d = json.load(open(f + '.left'))
+        except (OSError, ValueError): continue
+        seats += [(b['code'], b['pk']) for b in d.get('bots', []) if b.get('pk')]
+    if seats:
+        async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
+            await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
+    return len(seats)
+async def leave_all():
+    seats = [(b.seat['code'], b.seat['pk']) for b in BOTS if getattr(b, 'seat', None)]
+    async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
+        await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
+    log('left', len(seats), 'seats at the end')
+def view(b):  # the room as a seated bot sees it, for the watch page (kio_live.py publishes it)
+    st, me = b.st, b.me; nm = st.get('names', {})
+    return {'phase': st.get('phase'), 'game': st.get('game'), 'category': st.get('cat'), 'holder': nm.get(st.get('holder'), ''),
+            'players': [[nm.get(i, '?'), i in st['alive'], i == me] for i in sorted(st['all'], key=lambda i: nm.get(i, ''))], 'feed': st.get('feed', [])}
+async def status():  # every 10 s: 30_io/status/<JOB>.json lists each seated bot's room, display name, and view of the room
     while True:
-        rows = [dict(bot=b.name, **b.seat) for b in BOTS if getattr(b, 'seat', None)]
+        rows = []
+        for b in BOTS:
+            if getattr(b, 'seat', None):
+                try: rows.append(dict(bot=b.name, view=view(b), **b.seat))
+                except Exception: rows.append(dict(bot=b.name, **b.seat))
         try:
             with open(STATUS + JOB + '.t', 'w') as f: json.dump({'job': JOB, 'egress': os.environ.get('EGRESS', '').split(':')[0], 't': int(time.time()), 'bots': rows}, f)
             os.replace(STATUS + JOB + '.t', STATUS + JOB + '.json')
         except OSError: pass
-        await asyncio.sleep(20)
+        await asyncio.sleep(10)
 async def main():
+    log('seats of ended jobs released', await leave_ended())
     log('guests reclaimed from ended jobs', reclaim())
     asyncio.create_task(status())
+    import signal
+    def on_term():  # Slurm sends SIGTERM to a cancelled or timed-out job, then SIGKILL 30 s later
+        async def bye(): await leave_all(); os._exit(0)
+        asyncio.get_running_loop().create_task(bye())
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_term)
     bots, n = [], 0.0
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
@@ -391,4 +455,5 @@ async def main():
             b = Bot(FIRST + len(bots)); BOTS.append(b); bots.append(asyncio.create_task(b.run()))
         log('bots', len(bots), 'of', K)
         await asyncio.sleep(60)
+    await leave_all()
 asyncio.run(main())

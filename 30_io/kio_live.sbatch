@@ -1,8 +1,12 @@
 #!/bin/bash
 #SBATCH -J krill_live
-#SBATCH -c 1 --mem=1G -t 00:14:00
+#SBATCH -c 1 --mem=1G -t 00:15:00
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kio_live.log --open-mode=append
-# Rewrites the live rooms file every minute for https://bryceaspringfield.github.io/krillion-bank/live.html (kio_live.py) for 13 minutes; it queues its successor first (singleton), which starts when it ends, and the 14-minute limit admits mit_quicktest, where a 3-hour job sat pending (2026-11-09).
+# Rewrites the live rooms data every 20 s for https://bryceaspringfield.github.io/krillion-bank/live.html (kio_live.py) until 13.5 minutes
+# after this link starts. Links overlap: each queues its successor to begin 12 minutes in, and the successor waits on a lock until this
+# link exits, so the handoff takes seconds (2026-11-09: links queued after their predecessor ended left 2 to 8 minute gaps, ten times).
 cd /home/baspring/projects/independent/krillion/30_io
-[ -z "$ONCE" ] && bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue -t 00:14:00 -c 1 --mem=1G -J krill_live --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_live.sbatch
-HOURS=${HOURS:-0.215} /home/baspring/.conda/envs/followup/bin/python -u kio_live.py
+export DEADLINE=$(( $(date +%s) + 810 ))
+[ -z "$ONCE" ] && bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue -t 00:15:00 -c 1 --mem=1G --begin=now+12minutes -J krill_live /home/baspring/projects/independent/krillion/30_io/kio_live.sbatch
+mkdir -p /home/baspring/projects/independent/krillion/.temp/live_repo
+flock /home/baspring/projects/independent/krillion/.temp/live_repo.lock /home/baspring/.conda/envs/followup/bin/python -u kio_live.py

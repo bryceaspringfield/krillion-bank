@@ -9,8 +9,7 @@ H = '/home/baspring/projects/independent/krillion/'
 LOGS = H + '99_overall/output/logs/'; STATUS = H + '30_io/status/'
 REPO = H + '.temp/live_repo/'; G = '/home/baspring/.local/bin/git'
 HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party'}
-END = time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
-EVERY = 60
+END = float(os.environ['DEADLINE']) if os.environ.get('DEADLINE') else time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
 
 def rooms():
     out, cur = [], None
@@ -23,14 +22,17 @@ def rooms():
 
 def seats():
     jobs = [l.split() for l in subprocess.run(['squeue', '-u', 'baspring', '-h', '-o', '%i %j %T'], capture_output=True, text=True).stdout.splitlines()]
-    jobs = [j for j in jobs if j[1].startswith('krill_fleet') and j[2] == 'RUNNING']
+    live = {j[0] for j in jobs if j[2] == 'RUNNING'}
+    # pool groups (kio_pool.py) report as <pool job>_<group>, in status files only
+    pool = [(os.path.basename(f)[:-5], 'pool', 'RUNNING') for f in glob.glob(STATUS + '*_*.json') if os.path.basename(f).split('_')[0] in live]
+    jobs = [j for j in jobs if j[1].startswith('krill_fleet') and j[2] == 'RUNNING'] + pool
     now = time.time(); t90 = (datetime.datetime.now() - datetime.timedelta(seconds=90)).strftime('%H:%M:%S')
-    out = []  # (code, display name, seated since or None, job)
+    out = []  # (code, display name, seated since or None, job, the bot's view of the room or None)
     for jid, name, _ in jobs:
         try:
             st = json.load(open(STATUS + jid + '.json'))
             if now - st['t'] < 60:
-                out += [(b['code'], b['name'], b['since'], jid) for b in st['bots']]; continue
+                out += [(b['code'], b['name'], b['since'], jid, b.get('view')) for b in st['bots']]; continue
         except (OSError, ValueError, KeyError): pass
         try: lines = open(LOGS + f'kio_fleet_{jid}.log', errors='replace').read().splitlines()
         except OSError: continue
@@ -45,18 +47,33 @@ def seats():
         for bot, (t, code) in last.items():
             if t >= t90:
                 nm, tj = jn.get((bot, code), (bot, None))
-                out.append((code, nm, None, jid))
+                out.append((code, nm, None, jid, None))
     return out
 
-PREV = {}
+# the room list is read in a thread of its own, about every 60 s (a whole read takes about 37 s), while views go out every 20 s;
+# a whole read misses about a fifth of live rooms (the list changes during its 40 pages), so a room seen in either of the last two
+# reads counts, with the newer read's fields
+import threading
+LIST = {'rooms': None}
+def lister():
+    prev = {}
+    while time.time() < END:
+        t0 = time.time()
+        try:
+            rs = rooms()
+            if rs is not None:
+                cur = {x['code']: x for x in rs}; LIST['rooms'] = list({**prev, **cur}.values()); prev = cur
+        except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
+        time.sleep(max(1, 60 - (time.time() - t0)))
+VIEWS = {}
 def build():
-    # a whole read misses about a fifth of live rooms (the list changes during its 40 pages), so a room seen in either of the
-    # last two reads counts, with the newer read's fields
-    rs = rooms()
+    rs = LIST['rooms']
     if rs is None: return None
-    cur = {x['code']: x for x in rs}; merged = {**PREV, **cur}; PREV.clear(); PREV.update(cur); rs = list(merged.values())
     seat = {}
-    for code, nm, since, jid in seats(): seat.setdefault(code, []).append([nm, since])
+    VIEWS.clear()
+    for code, nm, since, jid, v in seats():
+        seat.setdefault(code, []).append([nm, since])
+        if v and code not in VIEWS: VIEWS[code] = dict(v, code=code, bot=nm, since=since, t=int(time.time()))
     # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
     run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
     rows = [[x['code'], x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
@@ -79,18 +96,25 @@ def setup():
         git('config', 'user.name', 'Bryce Springfield'); git('config', 'user.email', 'bryceaspringfield@users.noreply.github.com')
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
+threading.Thread(target=lister, daemon=True).start()
+EVERY = 20
 while time.time() < END:
     t0 = time.time()
     try:
         d = build()
         if d:
             json.dump(d, open(REPO + 'live.json.t', 'w'), separators=(',', ':')); os.replace(REPO + 'live.json.t', REPO + 'live.json')
-            git('add', 'live.json')
+            # rooms/<CODE>.json: the seated bot's view of each room, read by watch.html; files of rooms no longer seated are removed
+            os.makedirs(REPO + 'rooms', exist_ok=True)
+            for f in os.listdir(REPO + 'rooms'):
+                if f[:-5] not in VIEWS: os.remove(REPO + 'rooms/' + f)
+            for code, v in VIEWS.items(): json.dump(v, open(REPO + f'rooms/{code}.json', 'w'), separators=(',', ':'), ensure_ascii=False)
+            git('add', '-A', '.')
             # one commit only: the branch holds the newest state and no history
-            r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M ET'))
+            r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M:%S ET'))
             first = False
             p = git('push', '-q', '-f', 'origin', 'live')
             print(time.strftime('%H:%M:%S'), 'running', d['rooms_running'], 'with bot', d['rooms_with_bot'], 'two bots', d['rooms_two_bots'],
-                  'bots', d['bots_seated'], 'push', p.returncode, p.stderr.strip()[:200], flush=True)
+                  'bots', d['bots_seated'], 'views', len(VIEWS), 'push', p.returncode, p.stderr.strip()[:200], flush=True)
     except Exception as e: print(time.strftime('%H:%M:%S'), 'error', str(e)[:200], flush=True)
-    time.sleep(max(5, EVERY - (time.time() - t0)))
+    time.sleep(max(3, EVERY - (time.time() - t0)))

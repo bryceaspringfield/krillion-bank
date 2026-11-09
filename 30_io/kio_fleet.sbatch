@@ -13,7 +13,7 @@
 # Five minutes before the 3-hour limit the job submits its successor with the same EGRESS, K, and FIRST.
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
 cd /home/baspring/projects/independent/krillion/30_io
-export HOURS=2.85 SPOOL=/home/baspring/projects/independent/krillion/30_io/guest_spool; W=${TMPDIR:-/tmp}/kio_$SLURM_JOB_ID; mkdir -p -m 700 $SPOOL $W
+export HOURS=${HOURS:-2.85} SPOOL=/home/baspring/projects/independent/krillion/30_io/guest_spool; W=${TMPDIR:-/tmp}/kio_$SLURM_JOB_ID; mkdir -p -m 700 $SPOOL $W
 P=$((41000 + RANDOM % 900)); TSD=$HOME/.claude/skills/efficiency/tailscale
 case "$EGRESS" in
   direct) PROXY= ;;
@@ -39,8 +39,13 @@ if [ "$EGRESS" = direct ] && [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]
 if [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]; then echo "address $ADDR lacks $REQUIRE; stopping"; kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }; exit 0; fi
 export PROXY
 # a hard stop 7 minutes before the limit, since a bot hung past HOURS let Slurm kill the job before it named its successor (saas5 and saas9, Nov 8)
-timeout -k 30 10380 /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001}
+# Slurm signals a cancelled or timed-out job's shell, which passes nothing to a foreground child, so the bots run in the background and
+# the shell forwards SIGTERM: the bots then leave their seats (kio_light.py), where a cancel had left them in their rooms (2026-11-09)
+timeout -k 30 $(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}') /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
+BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM; wait $BOTPID; wait $BOTPID 2>/dev/null
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
+# in a pool job (kio_pool.py, POOL=1) the pool restarts the group, so no successor is submitted
+[ -n "${POOL:-}" ] && exit 0
 # PIN (e.g. "-p mit_data_transfer -w dtn001"; passed in the environment, since a pin holds commas) keeps a direct job's successor on the same node, and so the same cluster address
 # the pin is recomputed for the address at each resubmit, since an inherited one-node pin (-w node3312) waited 90 min for its node (Nov 9)
 if [ -n "${PIN:-}" ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then NEW=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null); [ -n "$NEW" ] && PIN=$NEW; export PIN; fi
