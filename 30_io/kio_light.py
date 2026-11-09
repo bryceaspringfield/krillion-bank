@@ -119,6 +119,9 @@ class Bot:
         if not d.get('playerKey'):
             err = d.get('error') or r.status_code
             if 'too many' in str(err).lower(): touch(self.code); return  # join_result paused the job's joins; keep the claim
+            # an idle kick or a host's removal refuses the old playerKey only: a fresh join takes a new seat in the same room
+            if ('kicked' in str(err).lower() or 'removed you' in str(err).lower()) and 'playerKey' in body:
+                self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat'); return
             if 'full' in str(err).lower(): log(self.name, self.code, 'full; another room')
             log(self.name, self.code, 'join refused', err)
             try: os.remove(CL + self.code)
