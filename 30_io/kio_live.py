@@ -76,7 +76,8 @@ def build():
         if v and code not in VIEWS: VIEWS[code] = dict(v, code=code, bot=nm, since=since, t=int(time.time()))
     # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
     run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
-    rows = [[x['code'], x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
+    # a seated bot's own view gives the room's phase (10 s old), where the list's is up to 100 s old (2026-11-09: 12% of rooms with a bot differed)
+    rows = [[x['code'], (VIEWS.get(x['code']) or {}).get('phase') or x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
     rows.sort(key=lambda r: (not r[4], r[1] != 'lobby', -r[2]))
     cov = sum(bool(r[4]) for r in rows)
     return {'t': int(time.time()), 'rooms_running': len(rows), 'rooms_with_bot': cov,
