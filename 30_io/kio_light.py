@@ -113,10 +113,11 @@ class Bot:
             async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None) as s:
                 self.s = s
                 for k, v in g.items(): s.cookies.set(k, v, domain='krillion.io')
-                while time.time() < END and time.time() - t_guest < 11.5 * 3600:
+                while time.time() < END and time.time() - t_guest < 11.5 * 3600 and not getattr(self, 'newguest', False):
                     try: await self.room_once()
                     except Exception as e: log(self.name, 'room error', str(e)[:100]); await asyncio.sleep(10)
-            if time.time() - t_guest >= 11.5 * 3600:
+            if time.time() - t_guest >= 11.5 * 3600 or getattr(self, 'newguest', False):
+                self.newguest = False
                 try: os.remove(gf)
                 except OSError: pass
     async def room_once(self):
@@ -128,6 +129,12 @@ class Bot:
             for x in rs:
                 if claim(x['code'], self.name): self.code = x['code']; break
             if not self.code: await asyncio.sleep(30); return
+        else:  # a claimed room the list no longer names is gone: drop it without spending a join
+            rs = await rooms_cached(self.s)
+            if rs and self.code not in {x['code'] for x in rs}:
+                try: os.remove(CL + self.code)
+                except OSError: pass
+                self.code = None; self.pk = None; return
         await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
@@ -186,7 +193,15 @@ class Bot:
                         await act({'type': 'submit', 'text': a, 'input': {'keys': 0, 'pastes': 0, 'other': 1, 'synthetic': 0, 'gaps': 0, 'mean': None, 'cv': None}})
                 # a room with no answer in 10 minutes is joined again with the playerKey: the site seats a guest in one lobby
                 # at a time ('already in a lobby'), so the bot keeps its room until the room is gone
-                if time.time() - st['act'] > 600: log(self.name, self.code, 'quiet 10 minutes; joining again'); break
+                # a room with no answer in 10 minutes: stay while the list shows it running with another player; else take a new
+                # guest (a guest sits in one lobby at a time) and another room
+                if time.time() - st['act'] > 600:
+                    rs = await rooms_cached(self.s); x = next((x for x in rs if x['code'] == self.code), None)
+                    if x and x.get('phase') != 'over' and x['players'] >= 2: st['act'] = time.time(); continue
+                    log(self.name, self.code, 'quiet and empty; a new guest')
+                    try: os.remove(CL + self.code)
+                    except OSError: pass
+                    self.code = None; self.pk = None; self.newguest = True; break
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
