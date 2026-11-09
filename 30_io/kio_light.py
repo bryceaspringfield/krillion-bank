@@ -218,7 +218,7 @@ class Bot:
             st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0
+            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0; st['dud'] = False
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -244,7 +244,9 @@ class Bot:
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
     def choose(self, st, me):
-        if len(st['alive'] - {me}) <= 1: return None  # the last other player: let the puffer pop
+        # with one other player left, or no answer left, a turn of ours sends a word the game refuses: the bot loses the turn instead
+        # of idling, since an idle turn gets the bot kicked from the room (554 rejoins in 50 minutes, 2026-11-09)
+        if len(st['alive'] - {me}) <= 1: return self.dud(st)
         q = st['cat']; done = TESTED.setdefault(key(q), set())
         tests = [a for a in TESTS if a.lower() not in done] if st['tt'] < 3 else []
         k, sc = M.best(q, 0.75)
@@ -253,7 +255,10 @@ class Bot:
         except Exception: pass
         real = list(reversed(((L[k][1] if k else []) + llm) if sc >= 0.75 else (llm + (L[k][1] if k else []))))
         c = [a for a in tests + real if a.lower() not in st['used'] and a.lower() not in st['tried']]
-        return c[0] if c else None
+        return c[0] if c else self.dud(st)
+    def dud(self, st):  # one a turn
+        if st.get('dud'): return None
+        st['dud'] = True; return 'zq' + ''.join(random.choice('xvkqj') for _ in range(5))
 
 async def main():
     log('guests reclaimed from ended jobs', reclaim())
