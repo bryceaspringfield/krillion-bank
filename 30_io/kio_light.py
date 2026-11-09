@@ -343,7 +343,10 @@ class Bot:
                 # sat in the room unready (UHZL: hughjass5 shown seated, absent from the game). The host bot starts with 3 ready players
                 # (no 2-player game: the bot runs out its time as the second-to-last player) once the room is full or the ready count has
                 # held for 20 s; a matchmaking table (queue) starts itself
-                if st['phase'] in ('lobby', 'over') and st.get('me_ready') is False and time.time() - st.get('again_t', 0) > 10:
+                # auto-join (the room page's auto-join switch) readies the player for every next game; sent once a seat
+                if not st.get('autojoin') and st['phase']:
+                    st['autojoin'] = True; await act({'type': 'auto-join', 'enabled': True})
+                if st['phase'] in ('lobby', 'over') and st.get('me_ready') is False and time.time() - st.get('again_t', 0) > 30:
                     st['again_t'] = time.time(); await act({'type': 'again'}); log(self.name, self.code, 'ready for the next game')
                 # a bot waiting over 3 minutes in a lobby for a game to start leaves its seat for another room, skipping this one for 10
                 # minutes as if full (2026-11-09)
@@ -373,15 +376,26 @@ class Bot:
         s_ = p.get('set', p) if m.get('t') == 'patch' else p
         if not isinstance(s_, dict): return
         if 'phase' in s_: st['phase'] = s_['phase']
-        if isinstance(s_.get('players'), list):
-            for x in s_['players']:
+        # the roster: a snap holds every player; a patch holds the players changed (its top-level 'players') and those gone ('drop'),
+        # as the site's page merges them (read from its bundle, 2026-11-09); 'set' never holds players, so bots had missed every change
+        # after their join (rosters short, their own ready flag never seen)
+        pm = st.setdefault('pmap', {}); ch = False
+        if m.get('t') == 'snap' and isinstance(p.get('players'), list):
+            pm.clear(); pm.update({x['id']: x for x in p['players'] if isinstance(x, dict) and x.get('id')}); ch = True
+        elif m.get('t') == 'patch':
+            for x in p.get('players') or []:
+                if isinstance(x, dict) and x.get('id'): pm[x['id']] = x; ch = True
+            for i in p.get('drop') or []: pm.pop(i, None); ch = True
+        plist = list(pm.values()) if ch else None
+        if plist is not None:
+            for x in plist:
                 if isinstance(x, dict) and x.get('id') != me: note_name(x.get('name'))
-            for x in s_['players']:
+            for x in plist:
                 if isinstance(x, dict) and x.get('id'): st.setdefault('names', {})[x['id']] = (self.jname if x['id'] == me else x.get('name') or '?')
-            st['alive'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
-            st['all'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and not x.get('removed')}
-            st['ready'] = {x['id'] for x in s_['players'] if isinstance(x, dict) and x.get('ready') is not False and x.get('connected') and not x.get('removed')}
-            for x in s_['players']:
+            st['alive'] = {x['id'] for x in plist if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
+            st['all'] = {x['id'] for x in plist if isinstance(x, dict) and not x.get('removed')}
+            st['ready'] = {x['id'] for x in plist if isinstance(x, dict) and x.get('ready') is not False and x.get('connected') and not x.get('removed')}
+            for x in plist:
                 if isinstance(x, dict) and x.get('id') == me: st['me_ready'] = x.get('ready')
         if 'hostId' in s_: st['host'] = s_['hostId']
         if 'queue' in s_: st['queue'] = s_['queue']
