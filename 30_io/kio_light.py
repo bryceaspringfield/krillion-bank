@@ -170,7 +170,7 @@ def name_mode():
         except OSError: MODE['v'] = 'mix'
         MODE['t'] = time.time()
     return MODE['v']
-NOUN_SHARE = 0.2118  # 2026-11-09: a top noun 21.18% of the time; else a real player's name, with one random digit appended half the time
+NOUN_SHARE = 1.0  # nouns only since 2026-11-09 18:20 ET: copied player names included inappropriate ones (was 0.2118, else a real player's name)
 def pick_name(noun):
     if not SEEN_NAMES or random.random() < NOUN_SHARE: return noun
     return random.choice(SEEN_NAMES) + (str(random.randint(0, 9)) if random.random() < 0.5 else '')
