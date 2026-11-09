@@ -112,13 +112,31 @@ async def join_slot():
 def join_result(ok, toomany):
     if toomany: GATE['gap'] = min(90.0, GATE['gap'] * 1.25); GATE['until'] = time.time() + 120; log('join gap', round(GATE['gap'], 1), 's after a refusal')
     elif ok: GATE['gap'] = max(4.0, GATE['gap'] * 0.9)
-FULL = {}  # room code -> time a join found it full; the job's bots skip it for 10 minutes
+FULL = {}  # room code -> time a join found it full; every job's bots skip it for 10 minutes
+# a full room is shared across jobs as 30_io/full/<code> (its mtime the refusal): each job's bots had retried the same full rooms
+# (2026-11-09 16:26-16:41 ET: 3,521 full refusals against 349 joins, up to 24 on one room); read with the room list every 20 s
+FD = H + '30_io/full/'; os.makedirs(FD, exist_ok=True)
+def mark_full(code):
+    FULL[code] = time.time()
+    try: open(FD + code, 'w').close()
+    except OSError: pass
+def read_full():
+    now = time.time()
+    try:
+        for e in os.scandir(FD):
+            try: t = e.stat().st_mtime
+            except OSError: continue
+            if now - t > 600:
+                try: os.remove(e.path)
+                except OSError: pass
+            elif t > FULL.get(e.name, 0): FULL[e.name] = t
+    except OSError: pass
 # the room list, read once every 20 s a job and shared by its bots
 RL = {'t': 0.0, 'rooms': [], 'lock': None}
 async def rooms_cached(s, age=20):
     if RL['lock'] is None: RL['lock'] = asyncio.Lock()
     async with RL['lock']:
-        if time.time() - RL['t'] > age: RL['rooms'], RL['whole'] = await rooms(s); RL['t'] = time.time()
+        if time.time() - RL['t'] > age: RL['rooms'], RL['whole'] = await rooms(s); RL['t'] = time.time(); read_full()
     return RL['rooms']
 async def rooms(s):
     # every page to the list's end (50 rooms a page): a 30-page cap read 1,500 of about 2,000 rooms, and bots left the rest as ended
@@ -207,9 +225,10 @@ class Bot:
             # rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
             rs = [x for x in rs if x.get('phase') != 'over' and x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
-            # the room closest to full first (2026-11-09: a fuller room starts sooner, with less waiting for players), a lobby before a
-            # running round at the same fill, then the larger room
-            rs.sort(key=lambda x: (-x['players'] / x['maxPlayers'], x.get('phase') != 'lobby', -x['players']))
+            # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
+            # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
+            # are often none (16:31-16:41 ET: 142 of 509 rooms refusing a join as full listed 3 or more free seats, all in a round)
+            rs.sort(key=lambda x: (x.get('phase') not in ('lobby', 'countdown'), -x['players'] / x['maxPlayers'], -x['players']))
             for x in rs:
                 if claim(x['code'], self.who): self.code = x['code']; break
             if not self.code: GATE['last'] = last0; await asyncio.sleep(30); return
@@ -241,7 +260,9 @@ class Bot:
             # a name the room refuses ('Please choose a different name') is tried again in the same room with a random digit appended
             if 'different name' in str(err).lower():
                 log(self.name, self.code, 'name refused', 'as', self.jname); self.jname += str(random.randint(0, 9)); self.rename = True; touch(self.code); return
-            if 'full' in str(err).lower(): FULL[self.code] = time.time(); log(self.name, self.code, 'full; another room')
+            if 'full' in str(err).lower():  # the slot goes back: a full room is no join the network cap counts against the next bot
+                mark_full(self.code); unclaim(self.code, self.who); log(self.name, self.code, 'join refused', err, 'as', self.jname)
+                GATE['last'] = last0; self.code = None; await asyncio.sleep(1); return
             # this guest still sits in another room, which keeps it until an idle kick: the bot takes a fresh guest from the spool
             if 'already in a lobby' in str(err).lower(): self.newguest = True
             log(self.name, self.code, 'join refused', err, 'as', self.jname)
