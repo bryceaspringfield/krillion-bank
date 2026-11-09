@@ -35,6 +35,14 @@ def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 SPOOL = os.environ.get('SPOOL', H + '30_io/guest_spool')  # shared by every fleet job: one minter on a cluster address (guests work from any address)
 JOB = os.environ.get('SLURM_JOB_ID', str(os.getpid()))
 RATED_EVERY = int(os.environ.get('RATED_EVERY', '10'))
+# V6=1 sends the party server's requests (rooms, joins, sockets) to its IPv6 address: WARP egresses share IPv4 exits (2026-11-09: warp1 and
+# warp_proton4 both left from 104.28.203.246) but leave from IPv6 networks of their own, which the site's per-network join cap may count apart
+V6OPT = None
+if os.environ.get('V6') == '1':
+    import socket
+    from curl_cffi import CurlOpt
+    a6 = socket.getaddrinfo('party.krillion.io', 443, socket.AF_INET6)[0][4][0]
+    V6OPT = {CurlOpt.CONNECT_TO: [f'party.krillion.io:443:[{a6}]:443']}
 def reclaim():
     # a guest held by a job no longer running (guest_*.json.taken.<job>) goes back to SPOOL while its 12 hours last (its mtime is the mint time)
     try: live = set(subprocess.run(['squeue', '-u', os.environ.get('USER', ''), '-h', '-o', '%A'], capture_output=True, text=True, timeout=60).stdout.split())
@@ -145,7 +153,7 @@ class Bot:
         while time.time() < END:
             g, t_guest, gf = await guest()
             # HTTP/1.1: the room WebSocket over HTTP/2 broke with curl error 16
-            async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None) as s:
+            async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
                 self.s = s
                 for k, v in g.items(): s.cookies.set(k, v, domain='krillion.io')
                 while time.time() < END and time.time() - t_guest < 11.5 * 3600 and not getattr(self, 'newguest', False):

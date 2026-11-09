@@ -6,7 +6,7 @@ import glob, os, re, subprocess, time
 H = '/home/baspring/projects/independent/krillion/'
 LOGS = H + '99_overall/output/logs/'
 K = int(os.environ.get('K', '30')); PHI = os.environ.get('PHI', '0.8')  # PHI 0.8: a new job's bots reach 95% in about 13 minutes; MINT_MAX = int(os.environ.get('MINT_MAX', '40'))
-AUTOSUB = ['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable']
+AUTOSUB = ['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable', '--requeue']  # --requeue admits mit_preemptable, whose idle cores start a job at once while the Sloan partitions are full (2026-11-09: fleet jobs estimated to start Nov 13)
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 jobs = [l.split() for l in subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-o', '%i %j %T'],

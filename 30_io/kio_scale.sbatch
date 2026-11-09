@@ -5,4 +5,4 @@
 # Every 5 minutes: fleet jobs on gateway egresses no fleet job uses, and a minter while the guest spool is empty (kio_scale.py).
 cd /home/baspring/projects/independent/krillion/30_io
 /home/baspring/.conda/envs/followup/bin/python -u kio_scale.py
-bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --begin=now+5minutes -J krill_scale --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_scale.sbatch
+bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue --begin=now+5minutes -J krill_scale --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_scale.sbatch
