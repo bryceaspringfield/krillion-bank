@@ -13,7 +13,27 @@ def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 jobs = [l.split() for l in subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-o', '%i %j %T'],
                                           capture_output=True, text=True).stdout.splitlines()]
 fleet = [j for j in jobs if j[1].startswith('krill_fleet_')]
+# pool groups (kio_pool.py, 30_io/pool/groups.tsv) count as fleet jobs, with the id <pool job>_<group> their logs carry
+GROUPS = H + '30_io/pool/groups.tsv'
+POOLS = {j[1].rsplit('_', 1)[1]: j[0] for j in jobs if j[1].startswith('krill_pool_') and j[2] == 'RUNNING'}
+GROWS = []
+if os.path.exists(GROUPS):
+    for line in open(GROUPS):
+        p = line.rstrip('\n').split('\t')
+        if len(p) >= 7 and p[0] != 'name' and not p[0].startswith('#'): GROWS.append(p)
+for p in GROWS:
+    fleet.append((f'{POOLS[p[1]]}_{p[0]}' if p[1] in POOLS else 'x_' + p[0], 'krill_fleet_' + p[4], 'RUNNING' if p[1] in POOLS else 'POOLWAIT'))
+def add(eg, k, first, phi, req=''):
+    # a new group: into the pool with fewer groups while a pool runs (no queue wait), else a Slurm job
+    if POOLS:
+        slot = min(POOLS, key=lambda s: sum(p[1] == s for p in GROWS))
+        with open(GROUPS, 'a') as f: f.write(f'g{first}\t{slot}\t{eg}\t{k}\t{first}\t{phi}\t0\t{req}\n')
+        GROWS.append([f'g{first}', slot, eg, str(k), str(first), str(phi), '0', req]); return f'pool {slot}'
+    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={k},FIRST={first},PHI={phi}',
+                        '-J', f'krill_fleet_{first}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
+    return (r.stdout.strip().splitlines() or [''])[-1]
 used, firsts = set(), set()
+for p in GROWS: used.add(p[2])
 for jid, name, state in fleet:
     firsts.add(int(name.rsplit('_', 1)[1]))
     try:
@@ -23,7 +43,7 @@ for jid, name, state in fleet:
     except OSError: pass
 # a pending fleet job has no log yet: its gateway name counts as used
 for jid, name, state in fleet:
-    if state == 'PENDING':
+    if state == 'PENDING' and '_' not in jid:
         out = subprocess.run(['scontrol', 'show', 'job', jid], capture_output=True, text=True).stdout
         m = re.search(r'EGRESS=gw:([^,\s]+)', out)
         if m: used.add('gw:' + m.group(1))
@@ -37,9 +57,7 @@ for f in glob.glob(os.path.expanduser('~/.cache/wb_broker/egresses.d/*')):
         if len(p) < 6 or p[5] != '1' or not p[2]: continue
         name, addr = p[0], p[2]
         if addr in used or 'gw:' + name in used or name in BLOCK: continue
-        r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS=gw:{name},REQUIRE=,PIN=,K={K},FIRST={nxt},PHI={PHI}',
-                            '-J', f'krill_fleet_{nxt}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
-        log('fleet job on', name, addr, 'first', nxt, (r.stdout.strip().splitlines() or [''])[-1])
+        log('fleet group on', name, addr, 'first', nxt, add(f'gw:{name}', K, nxt, PHI))
         used.add(addr); nxt += 100
 # More bots on an address until the site refuses its joins: every running job's log gives its egress, address, bot count (K), the
 # bots seen in a room in the last 5 minutes, and the join refusals in the last 30; an address with at most 3 refusals, 70% of its bots in rooms,
@@ -63,8 +81,11 @@ for jid, name, state in fleet:
         t = line[:8]
         if t >= t5 and ' phase ' in line: inroom.add(line.split()[1])
         if t >= t30 and 'join gap' in line: refused += 1
-    try: up = (now - datetime.datetime.strptime(starts.get(jid, ''), '%Y-%m-%dT%H:%M:%S')).total_seconds() / 60
-    except ValueError: up = 0
+    try:
+        if '_' in jid:  # a pool group: up since its last start line
+            st0 = re.findall(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) egress', txt)[-1]; up = (now - datetime.datetime.strptime(st0, '%Y-%m-%d %H:%M:%S')).total_seconds() / 60
+        else: up = (now - datetime.datetime.strptime(starts.get(jid, ''), '%Y-%m-%dT%H:%M:%S')).total_seconds() / 60
+    except (ValueError, IndexError): up = 0
     addr_jobs.setdefault(m.group(2), []).append(dict(egress=m.group(1), k=k, inroom=len(inroom), refused=refused, up=up))
 for addr, js in sorted(addr_jobs.items()):
     K_, IN, REF, UP = sum(j['k'] for j in js), sum(j['inroom'] for j in js), sum(j['refused'] for j in js), min(j['up'] for j in js)
@@ -74,9 +95,8 @@ for addr, js in sorted(addr_jobs.items()):
     log('address', addr, 'jobs', len(js), 'bots', K_, 'in rooms', IN, 'refusals 30m', REF, 'newest up', round(UP), 'min', '-> more' if grow else '')
     if not grow: continue
     req = '18.29.' if addr.startswith('18.29.') and eg.startswith('exit:') else (addr if eg == 'direct' else '')
-    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={step},FIRST={nxt},PHI={PHI}',
-                        '-J', f'krill_fleet_{nxt}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
-    log('  more bots on', addr, 'via', eg.split('@')[-1], 'first', nxt, (r.stdout.strip().splitlines() or [''])[-1]); nxt += 100
+    if eg == 'direct' and POOLS: continue  # a direct group needs its own node's address, which a pool node lacks
+    log('  more bots on', addr, 'via', eg.split('@')[-1], 'first', nxt, add(eg, step, nxt, PHI, req)); nxt += 100
 spool = len(glob.glob(H + '30_io/guest_spool/guest_*.json'))
 mints = sorted(int(j[1].rsplit('_', 1)[1]) if j[1] != 'krill_mint' else 1 for j in jobs if j[1].startswith('krill_mint'))
 log('spool', spool, 'minters', len(mints))

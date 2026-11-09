@@ -1,7 +1,8 @@
 # One long allocation runs many fleet groups (2026-11-09): a group is kio_fleet.sbatch run as a process with POOL=1, its own EGRESS, K,
 # FIRST, PHI, and V6, and the id <pool job>_<group>, which kio_light.py and kio_live.py count as running while the pool job runs. Each
 # Slurm job (a group a job, 3-hour links, 14-minute page writer links, restarts for new code) had waited in the queue minutes to hours.
-#   30_io/pool/groups.tsv   name, pool (a or b), egress, K, FIRST, PHI, V6; read every 10 s: a new line starts a group, a removed or changed
+#   30_io/pool/groups.tsv   name, pool (a or b), egress, K, FIRST, PHI, V6, REQUIRE (an address prefix: 18.29. keeps a phone on MIT
+#                           SECURE, never cellular); read every 10 s: a new line starts a group, a removed or changed
 #                           line stops it (SIGTERM: the bots leave their seats), and a group which exits restarts after a pause
 #   code changes            a group older than kio_light.py or kio_fleet.sbatch restarts, one every 20 s
 #   page writer             pool a also keeps kio_live.py running (under the writer's lock, so one writer pushes at a time)
@@ -20,13 +21,13 @@ def wanted():
         for line in open(GROUPS):
             p = line.rstrip('\n').split('\t')
             if not p[0] or p[0].startswith('#') or p[0] == 'name' or len(p) < 7 or p[1] != SLOT: continue
-            out[p[0]] = tuple(p[2:7])
+            out[p[0]] = tuple((p + [''])[2:8])
     except OSError: pass
     return out
 
 def start(name, cfg):
-    eg, k, first, phi, v6 = cfg
-    env = dict(os.environ, EGRESS=eg, K=k, FIRST=first, PHI=phi, V6=v6, POOL='1', SLURM_JOB_ID=f'{JOB}_{name}', HOURS='46', REQUIRE='', PIN='')
+    eg, k, first, phi, v6, req = cfg
+    env = dict(os.environ, EGRESS=eg, K=k, FIRST=first, PHI=phi, V6=v6, POOL='1', SLURM_JOB_ID=f'{JOB}_{name}', HOURS='46', REQUIRE=req, PIN='')
     f = open(LOGS + f'kio_fleet_{JOB}_{name}.log', 'a')
     p = subprocess.Popen(['bash', H + '30_io/kio_fleet.sbatch'], env=env, stdout=f, stderr=subprocess.STDOUT, start_new_session=True, cwd=H + '30_io')
     procs[name] = {'p': p, 'cfg': cfg, 't': time.time(), 'stopping': False}; log('started', name, eg.split('/')[-2] if '/' in eg else eg, 'K', k)
