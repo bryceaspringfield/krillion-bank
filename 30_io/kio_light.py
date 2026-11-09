@@ -2,7 +2,7 @@
 # kio_mint.py (Chrome) passes the site's captcha once a guest and leaves the guest's two cookies (krillion-party-guest,
 # krillion-party-verified) in SPOOL for a bot, which renews its guest token by GET /api/party/token each minute
 # for the 12 hours the verified cookie lasts, then takes a new guest. A bot claims one room (io/claims/<code>), joins it
-# (POST party.krillion.io/rooms/<code>/join), waits for a seat when the room is full, and stays for the next game. It plays as
+# (POST party.krillion.io/rooms/<code>/join), takes a room with a free seat (joins paced a job, see GATE), and stays for the next game. It plays as
 # io_party.py does: up to 3 test answers a turn, then the lowest-tier answer known, nothing once one other player is left; it writes every
 # accepted answer (pass) of every player to 30_io/party_answers_L<N>.jsonl; refused answers are not kept. A bot sends no ready action ({type: ready} answers 400): where the
 # room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
@@ -53,6 +53,26 @@ def touch(code):
     try: os.utime(CL + code)
     except OSError: pass
 
+# One join pacer a job: the site caps joins per network ('Too many joins from this network'), so a job's bots, which share one
+# egress, send join requests one at a time, GATE['gap'] seconds apart; a refusal pauses every bot of the job for 3 minutes and
+# widens the gap, and each join taken narrows it (2026-11-09: 29 bots retrying on their own drew 402 refusals to 76 joins in 4 minutes).
+GATE = {'gap': float(os.environ.get('JOIN_GAP', '20')), 'last': 0.0, 'until': 0.0, 'lock': None}
+async def join_slot():
+    if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
+    async with GATE['lock']:
+        w = max(GATE['until'], GATE['last'] + GATE['gap']) - time.time()
+        if w > 0: await asyncio.sleep(w)
+        GATE['last'] = time.time()
+def join_result(ok, toomany):
+    if toomany: GATE['gap'] = min(300.0, GATE['gap'] * 1.5); GATE['until'] = time.time() + 180; log('join gap', round(GATE['gap'], 1), 's after a refusal')
+    elif ok: GATE['gap'] = max(4.0, GATE['gap'] * 0.95)
+# the room list, read once every 20 s a job and shared by its bots
+RL = {'t': 0.0, 'rooms': [], 'lock': None}
+async def rooms_cached(s):
+    if RL['lock'] is None: RL['lock'] = asyncio.Lock()
+    async with RL['lock']:
+        if time.time() - RL['t'] > 20: RL['rooms'] = await rooms(s); RL['t'] = time.time()
+    return RL['rooms']
 async def rooms(s):
     out, cur = [], None
     for _ in range(30):
@@ -80,10 +100,10 @@ class Bot:
                     try: await self.room_once()
                     except Exception as e: log(self.name, 'room error', str(e)[:100]); await asyncio.sleep(10)
     async def room_once(self):
-        # keep the claimed room; else claim the open room with the most players
+        # keep the claimed room; else claim the room with a free seat and the most players (a full room joins the list once a seat opens)
         if not self.code:
-            rs = await rooms(self.s); rs = [x for x in rs if x.get('phase') != 'over']
-            rs.sort(key=lambda x: (x['maxPlayers'] - x['players'] < 1, -x['players'], -x['maxPlayers']))
+            rs = await rooms_cached(self.s); rs = [x for x in rs if x.get('phase') != 'over' and x['players'] < x['maxPlayers'] and x['players'] > 0]
+            rs.sort(key=lambda x: (-x['players'], -x['maxPlayers']))
             for x in rs:
                 if claim(x['code'], self.name): self.code = x['code']; break
             if not self.code: await asyncio.sleep(30); return
@@ -92,14 +112,14 @@ class Bot:
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
         body = {'name': self.name, 'character': 'krill', 'seen': [], 'guestToken': tok}
         if getattr(self, 'pk', None) and self.pk[0] == self.code: body['playerKey'] = self.pk[1]
+        await join_slot()
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
         if not d.get('playerKey'):
             err = d.get('error') or r.status_code
-            if 'full' in str(err).lower():  # wait for a seat in the same room
-                if time.time() - getattr(self, 'lastfull', 0) > 120: log(self.name, self.code, 'full; waiting for a seat'); self.lastfull = time.time()
-                touch(self.code); await asyncio.sleep(90); return
-            if 'too many' in str(err).lower(): log(self.name, self.code, 'join refused', err, '; waiting 5 minutes'); await asyncio.sleep(300); return
+            if 'too many' in str(err).lower(): touch(self.code); return  # join_result paused the job's joins; keep the claim
+            if 'full' in str(err).lower(): log(self.name, self.code, 'full; another room')
             log(self.name, self.code, 'join refused', err)
             try: os.remove(CL + self.code)
             except OSError: pass
@@ -139,7 +159,11 @@ class Bot:
                         if a in TESTS: st['tt'] += 1; TESTED.setdefault(key(st['cat']), set()).add(a.lower())
                         await act({'type': 'typing', 'text': a})
                         await act({'type': 'submit', 'text': a, 'input': {'keys': 0, 'pastes': 0, 'other': 1, 'synthetic': 0, 'gaps': 0, 'mean': None, 'cv': None}})
-                if time.time() - st['act'] > 600: log(self.name, self.code, 'quiet 10 minutes; joining again'); break
+                if time.time() - st['act'] > 600:  # a room with no answer in 10 minutes is left for a room with players
+                    log(self.name, self.code, 'quiet 10 minutes; another room')
+                    try: os.remove(CL + self.code)
+                    except OSError: pass
+                    self.code = None; break
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
