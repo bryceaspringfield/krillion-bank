@@ -10,7 +10,7 @@
 #   EGRESS=exit:<address>            a Tailscale exit node (the Pixel, the Oracle VMs)
 #   EGRESS=gw:<name>                 an HTTP proxy of the egress gateway, by its name (e.g. laptop_proton1, nat_orcd-dtn001)
 #   REQUIRE=<address prefix>         stop unless the egress address starts with it (18.29. for the phones)
-# Five minutes before the 3-hour limit the job submits its successor with the same EGRESS, K, and FIRST.
+{ # 5 minutes before the 3-hour limit the job submits its successor with the same EGRESS, K, and FIRST. 
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
 cd /home/baspring/projects/independent/krillion/30_io
 export HOURS=${HOURS:-2.85} SPOOL=/home/baspring/projects/independent/krillion/30_io/guest_spool; W=${TMPDIR:-/tmp}/kio_$SLURM_JOB_ID; mkdir -p -m 700 $SPOOL $W
@@ -61,3 +61,7 @@ if [ -n "${PIN:-}" ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 if [ -n "${PIN:-}" ]; then SUB="sbatch --parsable $PIN${REQUIRE:+ --comment=$REQUIRE}"; else SUB="bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue"; fi
 # retried for 20 minutes while the per-user submit cap refuses it (dtn001 and dtn002 chains ended on QOSMaxSubmitJobPerUserLimit, Nov 8)
 for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
+# the body is one { } group, which bash reads whole before running it: a running copy reads a plain script from its byte offset, so an
+# edit above the wait made 74 pool groups rerun the bots after SIGTERM with their wireproxy or tailscaled dead (2026-11-09 16:42-17:15 ET)
+}
+exit

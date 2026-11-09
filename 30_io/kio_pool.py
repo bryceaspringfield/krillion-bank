@@ -37,7 +37,7 @@ def stop(name, why):
     if pr['stopping']: return
     try: os.killpg(pr['p'].pid, signal.SIGTERM)
     except ProcessLookupError: pass
-    pr['stopping'] = True; log('stopping', name, why)
+    pr['stopping'] = time.time(); log('stopping', name, why)
 
 def writer():
     env = dict(os.environ, HOURS='48'); env.pop('DEADLINE', None)
@@ -66,6 +66,10 @@ while True:
             ran = now - pr['t']; del procs[n]
             backoff[n] = now + (30 if ran > 120 else 300)  # a group failing at once (a dead egress) waits 5 minutes
             log('ended', n, 'after', int(ran), 's')
+        # a group alive 90 s after SIGTERM is killed (2026-11-09: 74 groups reran their bots after SIGTERM, read from an edited script)
+        elif pr['stopping'] and now - pr['stopping'] > 90:
+            try: os.killpg(pr['p'].pid, signal.SIGKILL)
+            except ProcessLookupError: pass
         elif n not in want: stop(n, 'removed')
         elif want[n] != pr['cfg']: stop(n, 'changed')
     for n, cfg in want.items():
