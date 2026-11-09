@@ -24,6 +24,19 @@ No Krillion set goes to Quizlet (2026-11-04): the three sets made were deleted a
 | `w_cookies.py`, `qz_probe.py` | Refresh the saved sign-in from the work laptop's chat Chrome (when Quizlet signs the cluster out); test the sign-in on the cluster |
 | `work_ps.sh`, `work_put.sh` | Relay helpers for the work laptop |
 
+
+## Layout (2026-11-09)
+
+| Folder | Holds |
+|---|---|
+| `10_quizlet/` | the answer bank, the Quizlet sets and their publishing (`k_*.py`, `qz_*`, `w_*`), the bank's built pages, `site/`, `sweep/`, and `paced/`; scripts run from this folder |
+| `20_endless/` | the playdaily.org Endless scripts, run on the Mint from `~/krillion/` |
+| `30_io/` | the krillion.io bots and pulls (`io_*.py`, `kio_*.py`), their answer files, and `claims/` |
+| `40_multi/` | the playdaily.org multiplayer collectors and their answer files |
+| `99_overall/output/logs/` | every job's log |
+
+Each stage keeps its data beside its code, as its scripts read it.
+
 ## Rate (measured 2026-11-03 from one cluster address, 20 s a level, k_rate.py)
 
 | In flight | Deals a second | Answers scored a second | Median latency | Refused |
@@ -38,7 +51,7 @@ No Krillion set goes to Quizlet (2026-11-04): the three sets made were deleted a
 
 From about 23:50 ET on 2026-11-03, after the answer sweep ran at about 3,000 requests a second, the scoring endpoint answers
 `429 {"error":"request unavailable"}` with `Retry-After: 2`. On one fresh ticket, 12 of 60 answers sent 1 a second were accepted. The
-sweep (`k_sweep.py`) was stopped at 3,417 of 67,122 answers; its hits are in `sweep/hits_*.tsv`.
+sweep (`k_sweep.py`) was stopped at 3,417 of 67,122 answers; its hits are in `10_quizlet/sweep/hits_*.tsv`.
 
 ## The bank page (`k_browse.py`, rebuilt every 5 minutes by `k_refresh.sbatch`, pushed hourly by `k_publish.sh`)
 
@@ -47,7 +60,7 @@ sweep (`k_sweep.py`) was stopped at 3,417 of 67,122 answers; its hits are in `sw
 - Multiplayer rewordings join their prompt's card (`k_match.canon`); refused answers sit in the page source as HTML comments.
 - Pages of 60 cards; tiers fold to 2 lines (See more, See less); tier toggles and preferred answers are kept in the browser's local
   storage, and the Q icon downloads the preferred answers as Quizlet flashcards (prompt, a tab, the answers).
-- The game masks profanity in the browser; `multi/mp_listen.py` loads its script with the mask off (2026-11-06), and earlier masked
+- The game masks profanity in the browser; `40_multi/mp_listen.py` loads its script with the mask off (2026-11-06), and earlier masked
   answers take the one known answer fitting the mask, or are dropped.
 
 ## Collectors by game mode (2026-11-06)
@@ -55,11 +68,11 @@ sweep (`k_sweep.py`) was stopped at 3,417 of 67,122 answers; its hits are in `sw
 | Mode | Collector | Writes |
 |---|---|---|
 | playdaily.org Classic and Endless | `k_collect2.py` (runs until 100 deals bring at most 2 new prompts) | `bank*.jsonl` |
-| playdaily.org multiplayer rooms | `multi/mp_listen.py` (`mp_listen.sbatch`) | `multi/answers.jsonl`, `multi/ours.jsonl` |
-| playdaily.org 1 vs 1 Duel and Krillocity races | `multi/k_modes.py` MODE=duel, MODE=race (`multi/k_modes.sbatch`), typing the test answers only | `multi/modes_prompts.jsonl`, `multi/modes_answers.jsonl`, `multi/modes_raw.jsonl` |
-| Krillocity daily race (7 prompts a day, today and yesterday served) | `multi/k_blitz_daily.py`, hourly in `k_modes.sbatch` | `multi/blitz_daily.jsonl` |
-| krillion.io daily dive, Unlimited, and packs | `io/io_pull.py`, `io/io_daily.py` (hourly in `k_refresh.sbatch`) | `io/io_bank.jsonl` |
-| krillion.io Puffer Party | `io/io_party.py`, four bots (`io_party.sbatch`, N=1 to 4, SIZE 1V1, 3S, 4–6, 8–10), Rated and Quick Play in turn | `io/party_answers_<N>.jsonl` |
+| playdaily.org multiplayer rooms | `40_multi/mp_listen.py` (`mp_listen.sbatch`) | `40_multi/answers.jsonl`, `40_multi/ours.jsonl` |
+| playdaily.org 1 vs 1 Duel and Krillocity races | `40_multi/k_modes.py` MODE=duel, MODE=race (`40_multi/k_modes.sbatch`), typing the test answers only | `40_multi/modes_prompts.jsonl`, `40_multi/modes_answers.jsonl`, `40_multi/modes_raw.jsonl` |
+| Krillocity daily race (7 prompts a day, today and yesterday served) | `40_multi/k_blitz_daily.py`, hourly in `k_modes.sbatch` | `40_multi/blitz_daily.jsonl` |
+| krillion.io daily dive, Unlimited, and packs | `30_io/io_pull.py`, `30_io/io_daily.py` (hourly in `k_refresh.sbatch`) | `30_io/io_bank.jsonl` |
+| krillion.io Puffer Party | `30_io/io_party.py`, four bots (`io_party.sbatch`, N=1 to 4, SIZE 1V1, 3S, 4–6, 8–10), Rated and Quick Play in turn | `30_io/party_answers_<N>.jsonl` |
 
 Duel and races put the bot against real players: with the bank's rarest answers it won a race by 19,000 m and a Duel 7,000 m to
 1,850 m, so both modes type the test answers (`RACE_ANSWERS=bank` restores the bank answers in races).
@@ -78,5 +91,5 @@ The bank holds krillion.io's data alone (`k_browse.py` IO_ONLY, the default): pl
 krillion.io's 252 answer sheets share a wording with playdaily.org's 2,434 prompts; on those 16, krillion.io's sheet lists 627 of the
 680 answers playdaily.org lists, and 400 of the 627 share a tier. `IO_ONLY=0 python3 k_browse.py` builds the page from both sites.
 
-The playdaily.org collectors (`multi/mp_listen.sbatch`, `multi/k_modes.sbatch`, `k_collect2.py`) were stopped on 2026-11-07, since the
-bank holds krillion.io's data alone; their files stay in `multi/` and `bank*.jsonl`.
+The playdaily.org collectors (`40_multi/mp_listen.sbatch`, `40_multi/k_modes.sbatch`, `k_collect2.py`) were stopped on 2026-11-07, since the
+bank holds krillion.io's data alone; their files stay in `40_multi/` and `bank*.jsonl`.
