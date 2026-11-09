@@ -45,7 +45,11 @@ export PROXY
 # a hard stop 7 minutes before the limit, since a bot hung past HOURS let Slurm kill the job before it named its successor (saas5 and saas9, Nov 8)
 # Slurm signals a cancelled or timed-out job's shell, which passes nothing to a foreground child, so the bots run in the background and
 # the shell forwards SIGTERM: the bots then leave their seats (kio_light.py), where a cancel had left them in their rooms (2026-11-09)
-timeout -k 30 $(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}') /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
+# the stop also falls before the job's own limit (7 minutes before, 90 s for a job under an hour), since a 12-minute test with
+# HOURS=0.15 got HOURS plus 180 s, exactly its limit, and Slurm killed it (krill_fleet_19901, 2026-11-09)
+STOP=$(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}'); JEND=$(date -d "$(squeue -h -j "$SLURM_JOB_ID" -o %e 2>/dev/null)" +%s 2>/dev/null || echo 0)
+LEFT=$((JEND - $(date +%s))); [ $LEFT -gt 3600 ] && M=420 || M=90; [ $((LEFT - M)) -gt 60 ] && [ $((LEFT - M)) -lt $STOP ] && STOP=$((LEFT - M))
+timeout -k 30 $STOP /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
 BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM; wait $BOTPID; wait $BOTPID 2>/dev/null
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
 # in a pool job (kio_pool.py, POOL=1) the pool restarts the group, so no successor is submitted
