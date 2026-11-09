@@ -198,6 +198,11 @@ class Bot:
                 if time.time() - st['act'] > 600:
                     rs = await rooms_cached(self.s); x = next((x for x in rs if x['code'] == self.code), None)
                     if x and x.get('phase') != 'over' and x['players'] >= 2: st['act'] = time.time(); continue
+                    if not x:  # the room is gone, which frees the guest for another room
+                        log(self.name, self.code, 'quiet and gone; another room')
+                        try: os.remove(CL + self.code)
+                        except OSError: pass
+                        self.code = None; self.pk = None; break
                     log(self.name, self.code, 'quiet and empty; a new guest')
                     try: os.remove(CL + self.code)
                     except OSError: pass
