@@ -54,17 +54,22 @@ def seats():
 # a whole read misses about a fifth of live rooms (the list changes during its 40 pages), so a room seen in either of the last two
 # reads counts, with the newer read's fields
 import threading
-LIST = {'rooms': None}
-def lister():
-    prev = {}
+LIST = {'rooms': None}; SEEN = {}  # room code -> (time of the read naming it, its fields)
+# 4 readers of the room list, started 10 s apart (each whole read takes about 37 s over 40 pages), so a room's fields are about 10 s
+# old where one reader left them up to 60 s old (2026-11-09: lobbies fill within seconds); a room no read named for 75 s has ended
+def lister(delay):
+    time.sleep(delay)
     while time.time() < END:
         t0 = time.time()
         try:
             rs = rooms()
             if rs is not None:
-                cur = {x['code']: x for x in rs}; LIST['rooms'] = list({**prev, **cur}.values()); prev = cur
+                for x in rs:
+                    if x['code'] not in SEEN or SEEN[x['code']][0] < t0: SEEN[x['code']] = (t0, x)
+                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 75]: SEEN.pop(c, None)
+                LIST['rooms'] = [x for _, x in list(SEEN.values())]
         except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
-        time.sleep(max(1, 60 - (time.time() - t0)))
+        time.sleep(max(1, 40 - (time.time() - t0)))
 VIEWS = {}
 def build():
     rs = LIST['rooms']
@@ -97,8 +102,8 @@ def setup():
         git('config', 'user.name', 'Bryce Springfield'); git('config', 'user.email', 'bryceaspringfield@users.noreply.github.com')
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
-threading.Thread(target=lister, daemon=True).start()
-EVERY = 20; LAST = [0]
+for _d in (0, 10, 20, 30): threading.Thread(target=lister, args=(_d,), daemon=True).start()
+EVERY = 5; LAST = [0]
 while time.time() < END:
     t0 = time.time()
     try:
@@ -108,18 +113,18 @@ while time.time() < END:
             # raw.githubusercontent.com serves each path from a 5-minute cache whatever the query string (2026-11-09: a copy 93 s old and
             # aging while pushes went out every 20 s), so every push writes new paths, which no cache holds: s/<slot>.json (the rooms) and
             # s/<slot>_<letter>.json (the seated bots' views of the rooms whose code starts with the letter, read by watch.html), slot
-            # being the time in 20 s units; a slot the loop skipped gets a copy, and slots over 3 minutes old are removed
+            # being the time in 5 s units; a slot the loop skipped gets a copy, and slots over 3 minutes old are removed
             import shutil
             if os.path.isdir(REPO + 'rooms'): shutil.rmtree(REPO + 'rooms')
             os.makedirs(REPO + 's', exist_ok=True)
-            slot = int(time.time()) // 20; by = {}
+            slot = int(time.time()) // 5; by = {}
             for code, v in VIEWS.items(): by.setdefault(code[:1], {})[code] = v
-            for k in range(max(LAST[0] + 1, slot - 3) if LAST[0] else slot, slot + 1):
+            for k in range(max(LAST[0] + 1, slot - 6) if LAST[0] else slot, slot + 1):
                 shutil.copyfile(REPO + 'live.json', REPO + f's/{k}.json')
                 for L in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ': json.dump(by.get(L, {}), open(REPO + f's/{k}_{L}.json', 'w'), separators=(',', ':'), ensure_ascii=False)
             LAST[0] = slot
             for f in os.listdir(REPO + 's'):
-                if int(f.split('.')[0].split('_')[0]) < slot - 9: os.remove(REPO + 's/' + f)
+                if int(f.split('.')[0].split('_')[0]) < slot - 36: os.remove(REPO + 's/' + f)
             git('add', '-A', '.')
             # one commit only: the branch holds the newest state and no history
             r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M:%S ET'))
