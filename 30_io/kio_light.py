@@ -304,6 +304,8 @@ class Bot:
                     except ValueError: m = {}
                     if not isinstance(m, dict): m = {}
                     if m.get('t') not in ('snap', 'patch', 'pong'): log(self.name, 'frame', msg[:200])
+                    sub = m.get('submit') if m.get('t') == 'ack' else None
+                    if isinstance(sub, dict) and sub.get('accepted') is False and sub.get('why') == 'miss': note_miss(st['cat'], st.get('typed'))
                     self.frame(m, st, me)
                     if st.get('gone'): break
                 if st['holder'] == me and st['cat'] and time.time() - st['last'] > 1.3:
@@ -443,8 +445,13 @@ class Bot:
         llm = []
         try: llm = json.load(open(LLMF)).get(key(q), [])
         except Exception: pass
-        real = list(reversed(((L[k][1] if k else []) + llm) if sc >= 0.75 else (llm + (L[k][1] if k else []))))
-        c = [a for a in tests + real if a.lower() not in st['used'] and a.lower() not in st['tried']]
+        # answers the game accepted for this category first, the least common first ('the worst answer it knows'), then the language
+        # model's guesses in its own order, most likely first; bank answers of a merely similar category (match under 0.9) are left out,
+        # and every answer any bot was refused for this category (party_misses.tsv) is skipped (2026-11-09: bots repeated refused answers,
+        # and the reversed model list sent its weakest guesses first, e.g. Saba for a country bordering France)
+        bank = list(reversed(L[k][1])) if k and sc >= 0.9 else []
+        miss = misses(q)
+        c = [a for a in tests + bank + llm if a.lower() not in st['used'] and a.lower() not in st['tried'] and a.lower() not in miss]
         return c[0] if c else self.dud(st)
     def dud(self, st):  # one a turn
         if st.get('dud'): return None
@@ -456,6 +463,25 @@ async def leave_seat(s, code, pk):  # the page's own leave: POST /rooms/<code>/a
     try: await s.post(f'https://party.krillion.io/rooms/{code}/act', json={'playerKey': pk, 'action': {'type': 'leave'}}, headers=HDR, timeout=10)
     except Exception: pass
 OURS = {'t': 0.0, 'ids': set()}
+MISSF = H + '30_io/party_misses.tsv'; MISS = {'pos': 0, 't': 0.0, 'd': {}}
+def misses(q):  # answers the game refused as a miss for this category, by any bot of any job; the shared file is reread every 60 s
+    if time.time() - MISS['t'] > 60:
+        try:
+            with open(MISSF, errors='replace') as f:
+                f.seek(MISS['pos'])
+                for line in f:
+                    k_, _, a_ = line.rstrip('\n').partition('\t')
+                    if a_: MISS['d'].setdefault(k_, set()).add(a_.lower())
+                MISS['pos'] = f.tell()
+        except OSError: pass
+        MISS['t'] = time.time()
+    return MISS['d'].get(key(q), set())
+def note_miss(q, a):
+    if not q or not a or a.startswith('zq'): return
+    k_ = key(q); MISS['d'].setdefault(k_, set()).add(a.lower())
+    try:
+        with open(MISSF, 'a') as f: f.write(f'{k_}\t{a}\n')
+    except OSError: pass
 def ours():  # player ids of every seat of ours, from the running jobs' status files, read at most every 15 s
     if time.time() - OURS['t'] > 15:
         ids = set()
