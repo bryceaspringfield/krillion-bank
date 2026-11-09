@@ -50,7 +50,12 @@ export PROXY
 STOP=$(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}'); JEND=$(date -d "$(squeue -h -j "$SLURM_JOB_ID" -o %e 2>/dev/null)" +%s 2>/dev/null || echo 0)
 LEFT=$((JEND - $(date +%s))); [ $LEFT -gt 3600 ] && M=420 || M=90; [ $((LEFT - M)) -gt 60 ] && [ $((LEFT - M)) -lt $STOP ] && STOP=$((LEFT - M))
 timeout -k 30 $STOP /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
-BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM; wait $BOTPID; wait $BOTPID 2>/dev/null
+BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM
+# a gateway group restarts when the gateway lists its egress at another URL: the gateway job restarted on another node and 7 groups kept
+# the old proxy, every connection refused (2026-11-09 17:30-17:47 ET)
+case "$EGRESS" in gw:*) ( while sleep 60; do N=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/* 2>/dev/null)
+  [ -n "$N" ] && [ "$N" != "$PROXY" ] && { echo "$(date +%T) gateway egress ${EGRESS#gw:} moved; restarting"; kill -TERM $BOTPID 2>/dev/null; break; }; done ) & ;; esac
+wait $BOTPID; wait $BOTPID 2>/dev/null
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
 # in a pool job (kio_pool.py, POOL=1) the pool restarts the group, so no successor is submitted
 [ -n "${POOL:-}" ] && exit 0
