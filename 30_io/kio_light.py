@@ -34,6 +34,7 @@ def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 SPOOL = os.environ.get('SPOOL', H + '30_io/guest_spool')  # shared by every fleet job: one minter on a cluster address (guests work from any address)
 JOB = os.environ.get('SLURM_JOB_ID', str(os.getpid()))
+RATED_EVERY = int(os.environ.get('RATED_EVERY', '10'))
 def reclaim():
     # a guest held by a job no longer running (guest_*.json.taken.<job>) goes back to SPOOL while its 12 hours last (its mtime is the mint time)
     try: live = set(subprocess.run(['squeue', '-u', os.environ.get('USER', ''), '-h', '-o', '%A'], capture_output=True, text=True, timeout=60).stdout.split())
@@ -65,6 +66,13 @@ def claim(code, who):
         if os.path.exists(f) and time.time() - os.path.getmtime(f) > 1200: os.remove(f)
         fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY); os.write(fd, who.encode()); os.close(fd); return True
     except OSError: return False
+def owner(code):
+    try: return open(CL + code).read().strip()
+    except OSError: return None
+def unclaim(code, who):  # removes the claim only while it is this bot's own
+    try:
+        if owner(code) == who: os.remove(CL + code)
+    except OSError: pass
 def touch(code):
     try: os.utime(CL + code)
     except OSError: pass
@@ -127,7 +135,8 @@ def pick_name(noun):
 
 class Bot:
     def __init__(self, n):
-        self.n = n; i = 4 + n - 101 if n < 200 else 100 + n - 201; self.name = NOUNS[i % len(NOUNS)]
+        self.n = n; i = 4 + n - 101 if n < 200 else 100 + n - 201; self.name = NOUNS[i % len(NOUNS)]; self.who = f'{JOB}:{self.name}'; self.seat = None; self.pk = None; self.code = None
+        self.rated = RATED_EVERY > 0 and n % RATED_EVERY == 0  # one bot in RATED_EVERY plays rated tables through matchmaking
         self.out = open(H + f'30_io/party_answers_L{n}.jsonl', 'a'); self.code = None
     async def token(self):
         r = await self.s.get('https://krillion.io/api/party/token', headers=HDR, timeout=20)
@@ -146,20 +155,38 @@ class Bot:
                 self.newguest = False
                 try: os.remove(gf)
                 except OSError: pass
+    async def rated_once(self):
+        # rated tables never appear in the room list and refuse a code join ('Use Rated to find a game'): a rated bot asks the site's
+        # matchmaking (POST /quick-play, rated) for a party (4-6) or crowd (8-10) table, never a duel, and plays the seat it is given
+        await join_slot(); tok = await self.token()
+        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        self.jname = pick_name(self.name); size = random.choice(['party', 'crowd'])
+        r = await self.s.post('https://party.krillion.io/quick-play', json={'name': self.jname, 'character': 'krill', 'size': size, 'rated': True, 'seen': [], 'guestToken': tok}, headers=HDR, timeout=90)
+        d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
+        if not d.get('playerKey') or not d.get('code'):
+            err = d.get('error') or r.status_code; log(self.name, 'rated queue refused', err, 'as', self.jname)
+            if 'already in a lobby' in str(err).lower(): self.newguest = True
+            if 'different name' in str(err).lower(): self.jname += str(random.randint(0, 9))
+            await asyncio.sleep(10); return
+        self.code = d['code']; claim(self.code, self.who); log(self.name, 'rated', size, 'seat', self.code)
+        await self.play(d, tok)
     async def room_once(self):
+        if self.rated and not self.code: return await self.rated_once()
         # keep the claimed room; else claim the room with a free seat and the most players (a full room joins the list once a seat opens)
         if not self.code:
             rs = await rooms_cached(self.s); now = time.time()
-            rs = [x for x in rs if x.get('phase') != 'over' and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
+            # rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
+            # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
+            rs = [x for x in rs if x.get('phase') != 'over' and x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
             rs.sort(key=lambda x: (x.get('phase') != 'lobby', x['maxPlayers'] - x['players'] < 2, -x['players']))
             for x in rs:
-                if claim(x['code'], self.name): self.code = x['code']; break
+                if claim(x['code'], self.who): self.code = x['code']; break
             if not self.code: await asyncio.sleep(30); return
         else:  # a claimed room the list no longer names is gone: drop it without spending a join
             rs = await rooms_cached(self.s)
             if rs and self.code not in {x['code'] for x in rs}:
-                try: os.remove(CL + self.code)
-                except OSError: pass
+                unclaim(self.code, self.who)
                 self.code = None; self.pk = None; return
         last0 = GATE['last']; await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
         # the wait can last 90 s, in which a room often fills or ends (2026-11-09 13:05-13:16 ET: 310 full and 229 gone of 1,379 tries):
@@ -168,13 +195,13 @@ class Bot:
             x = next((x for x in await rooms_cached(self.s, 8) if x['code'] == self.code), None)
             if not x or x.get('phase') == 'over' or x['players'] >= x['maxPlayers']:
                 GATE['last'] = last0
-                try: os.remove(CL + self.code)
-                except OSError: pass
+                unclaim(self.code, self.who)
                 self.code = None; return
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
-        if not (getattr(self, 'pk', None) and self.pk[0] == self.code and getattr(self, 'jname', None)): self.jname = pick_name(self.name)
+        if getattr(self, 'rename', False): self.rename = False  # the name refused a moment ago, with a digit appended
+        elif not (getattr(self, 'pk', None) and self.pk[0] == self.code and getattr(self, 'jname', None)): self.jname = pick_name(self.name)
         body = {'name': self.jname, 'character': 'krill', 'seen': [], 'guestToken': tok}
         if getattr(self, 'pk', None) and self.pk[0] == self.code: body['playerKey'] = self.pk[1]
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
@@ -187,14 +214,19 @@ class Bot:
             if ('kicked' in str(err).lower() or 'removed you' in str(err).lower()) and 'playerKey' in body:
                 self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat', 'as', self.jname); return
             if 'expired' in str(err).lower(): touch(self.code); return  # a stale token: the next try fetches a new one
+            # a name the room refuses ('Please choose a different name') is tried again in the same room with a random digit appended
+            if 'different name' in str(err).lower():
+                log(self.name, self.code, 'name refused', 'as', self.jname); self.jname += str(random.randint(0, 9)); self.rename = True; touch(self.code); return
             if 'full' in str(err).lower(): FULL[self.code] = time.time(); log(self.name, self.code, 'full; another room')
             # this guest still sits in another room, which keeps it until an idle kick: the bot takes a fresh guest from the spool
             if 'already in a lobby' in str(err).lower(): self.newguest = True
             log(self.name, self.code, 'join refused', err, 'as', self.jname)
-            try: os.remove(CL + self.code)
-            except OSError: pass
+            unclaim(self.code, self.who)
             self.code = None; await asyncio.sleep(5); return
+        await self.play(d, tok)
+    async def play(self, d, tok):
         me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code, 'as', self.jname)
+        self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time())}
         url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
         ws = await self.s.ws_connect(url, headers=HDR)
         st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
@@ -204,6 +236,9 @@ class Bot:
         async def pinger():
             while True:
                 await asyncio.sleep(15); await ws.send_str('{"t":"ping"}'); touch(self.code)
+                o = owner(self.code)
+                if o is None: claim(self.code, self.who); o = owner(self.code)
+                if o is not None and o != self.who: st['dup'] = o
         q = asyncio.Queue()
         async def reader():
             try:
@@ -215,6 +250,8 @@ class Bot:
                 try: msg = await asyncio.wait_for(q.get(), timeout=2)
                 except asyncio.TimeoutError: msg = ''
                 if msg is None: log(self.name, self.code, 'socket closed'); break
+                if st.get('dup'):  # another bot holds this room's claim: this bot leaves, with a fresh guest since the old one stays seated
+                    log(self.name, self.code, 'room held by', st['dup'], '; leaving'); self.code = None; self.pk = None; self.newguest = True; break
                 if msg:
                     try: m = json.loads(msg)
                     except ValueError: m = {}
@@ -238,17 +275,24 @@ class Bot:
                     if x and x.get('phase') != 'over' and x['players'] >= 2: st['act'] = time.time(); continue
                     if not x:  # the room is gone, which frees the guest for another room
                         log(self.name, self.code, 'quiet and gone; another room')
-                        try: os.remove(CL + self.code)
-                        except OSError: pass
+                        unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                     log(self.name, self.code, 'quiet and empty; a new guest')
-                    try: os.remove(CL + self.code)
-                    except OSError: pass
+                    unclaim(self.code, self.who)
                     self.code = None; self.pk = None; self.newguest = True; break
+                # a room absent from two room lists in a row (30 s apart) has ended: its seat holds the guest no longer, so the bot takes
+                # another room at once (2026-11-09 13:45 ET: 181 of 744 seated bots sat in rooms the list no longer named)
+                if time.time() - st.get('seen_t', 0) > 30:
+                    st['seen_t'] = time.time(); rs = await rooms_cached(self.s)
+                    if rs and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
+                    else: st['missing'] = 0
+                    if st['missing'] >= 2:
+                        log(self.name, self.code, 'gone from the room list; another room'); unclaim(self.code, self.who)
+                        self.code = None; self.pk = None; break
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
-            pt.cancel(); rt.cancel()
+            self.seat = None; pt.cancel(); rt.cancel()
             try: await ws.close()
             except Exception: pass
     def frame(self, m, st, me):
@@ -305,13 +349,24 @@ class Bot:
         if st.get('dud'): return None
         st['dud'] = True; return 'zq' + ''.join(random.choice('xvkqj') for _ in range(5))
 
+BOTS = []
+STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True)
+async def status():  # every 20 s: 30_io/status/<JOB>.json lists each seated bot's room and display name
+    while True:
+        rows = [dict(bot=b.name, **b.seat) for b in BOTS if getattr(b, 'seat', None)]
+        try:
+            with open(STATUS + JOB + '.t', 'w') as f: json.dump({'job': JOB, 'egress': os.environ.get('EGRESS', '').split(':')[0], 't': int(time.time()), 'bots': rows}, f)
+            os.replace(STATUS + JOB + '.t', STATUS + JOB + '.json')
+        except OSError: pass
+        await asyncio.sleep(20)
 async def main():
     log('guests reclaimed from ended jobs', reclaim())
+    asyncio.create_task(status())
     bots, n = [], 0.0
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
         while len(bots) < want:
-            b = Bot(FIRST + len(bots)); bots.append(asyncio.create_task(b.run()))
+            b = Bot(FIRST + len(bots)); BOTS.append(b); bots.append(asyncio.create_task(b.run()))
         log('bots', len(bots), 'of', K)
         await asyncio.sleep(60)
 asyncio.run(main())

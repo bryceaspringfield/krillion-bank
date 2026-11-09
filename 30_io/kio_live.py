@@ -1,0 +1,92 @@
+# Live rooms page data: every minute, writes live.json (each running Puffer Party room, its phase and players, and the display name of
+# the fleet bot seated there) and force-pushes it as the one commit of the krillion-bank repository's `live` branch, which the page
+# https://bryceaspringfield.github.io/krillion-bank/live.html reads. A bot's seat comes from its job's status file (30_io/status/<job>.json,
+# written every 20 s by kio_light.py since 2026-11-09) or, for a job started before then, from its log: a bot is seated in the room its
+# last phase line names when that line is under 90 s old (bots log one every 30 s), under the name of its last join there.
+import datetime, glob, json, os, re, subprocess, sys, time
+from curl_cffi import requests
+H = '/home/baspring/projects/independent/krillion/'
+LOGS = H + '99_overall/output/logs/'; STATUS = H + '30_io/status/'
+REPO = H + '.temp/live_repo/'; G = '/home/baspring/.local/bin/git'
+HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party'}
+END = time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
+EVERY = 60
+
+def rooms():
+    out, cur = [], None
+    for _ in range(60):
+        r = requests.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, impersonate='chrome', timeout=20)
+        if r.status_code != 200: return None
+        d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
+        if not cur: break
+    return out
+
+def seats():
+    jobs = [l.split() for l in subprocess.run(['squeue', '-u', 'baspring', '-h', '-o', '%i %j %T'], capture_output=True, text=True).stdout.splitlines()]
+    jobs = [j for j in jobs if j[1].startswith('krill_fleet') and j[2] == 'RUNNING']
+    now = time.time(); t90 = (datetime.datetime.now() - datetime.timedelta(seconds=90)).strftime('%H:%M:%S')
+    out = []  # (code, display name, seated since or None, job)
+    for jid, name, _ in jobs:
+        try:
+            st = json.load(open(STATUS + jid + '.json'))
+            if now - st['t'] < 60:
+                out += [(b['code'], b['name'], b['since'], jid) for b in st['bots']]; continue
+        except (OSError, ValueError, KeyError): pass
+        try: lines = open(LOGS + f'kio_fleet_{jid}.log', errors='replace').read().splitlines()
+        except OSError: continue
+        last, jn = {}, {}
+        for ln in lines:
+            p = ln.split(' ')
+            if len(p) < 4: continue
+            if p[3] == 'phase': last[p[1]] = (p[0], p[2])
+            elif p[2] == 'joined':
+                m = re.match(r'\S+ \S+ joined (\S+)(?: as (.+))?$', ln)
+                if m: jn[(p[1], m.group(1))] = (m.group(2) or p[1], p[0])
+        for bot, (t, code) in last.items():
+            if t >= t90:
+                nm, tj = jn.get((bot, code), (bot, None))
+                out.append((code, nm, None, jid))
+    return out
+
+def build():
+    rs = rooms()
+    if rs is None: return None
+    seat = {}
+    for code, nm, since, jid in seats(): seat.setdefault(code, []).append([nm, since])
+    # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
+    run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
+    rows = [[x['code'], x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
+    rows.sort(key=lambda r: (not r[4], r[1] != 'lobby', -r[2]))
+    cov = sum(bool(r[4]) for r in rows)
+    return {'t': int(time.time()), 'rooms_running': len(rows), 'rooms_with_bot': cov,
+            'rooms_full_without_bot': sum(not r[4] and r[2] >= r[3] for r in rows),
+            'rooms_empty_without_bot': sum(not r[4] and r[2] == 0 for r in rows),
+            'rooms_two_bots': sum(len(r[4]) > 1 for r in rows),
+            'bots_seated': sum(len(v) for v in seat.values()),
+            'bots_in_ended_rooms': sum(len(v) for k, v in seat.items() if k not in {r[0] for r in rows}),
+            'cols': ['code', 'phase', 'players', 'max_players', 'bots'], 'rooms': rows}
+
+def git(*a): return subprocess.run([G, '-C', REPO, *a], capture_output=True, text=True)
+
+def setup():
+    if not os.path.isdir(REPO + '.git'):
+        os.makedirs(REPO, exist_ok=True); git('init', '-q'); git('remote', 'add', 'origin', 'https://github.com/bryceaspringfield/krillion-bank.git')
+        git('checkout', '-q', '--orphan', 'live')
+        git('config', 'user.name', 'Bryce Springfield'); git('config', 'user.email', 'bryceaspringfield@users.noreply.github.com')
+
+setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
+while time.time() < END:
+    t0 = time.time()
+    try:
+        d = build()
+        if d:
+            json.dump(d, open(REPO + 'live.json.t', 'w'), separators=(',', ':')); os.replace(REPO + 'live.json.t', REPO + 'live.json')
+            git('add', 'live.json')
+            # one commit only: the branch holds the newest state and no history
+            r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M ET'))
+            first = False
+            p = git('push', '-q', '-f', 'origin', 'live')
+            print(time.strftime('%H:%M:%S'), 'running', d['rooms_running'], 'with bot', d['rooms_with_bot'], 'two bots', d['rooms_two_bots'],
+                  'bots', d['bots_seated'], 'push', p.returncode, p.stderr.strip()[:200], flush=True)
+    except Exception as e: print(time.strftime('%H:%M:%S'), 'error', str(e)[:200], flush=True)
+    time.sleep(max(5, EVERY - (time.time() - t0)))
