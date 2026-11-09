@@ -345,6 +345,14 @@ class Bot:
                 # held for 20 s; a matchmaking table (queue) starts itself
                 if st['phase'] in ('lobby', 'over') and st.get('me_ready') is False and time.time() - st.get('again_t', 0) > 10:
                     st['again_t'] = time.time(); await act({'type': 'again'}); log(self.name, self.code, 'ready for the next game')
+                # a bot waiting over 3 minutes in a lobby for a game to start leaves its seat for another room, skipping this one for 10
+                # minutes as if full (2026-11-09)
+                if st['phase'] == 'lobby':
+                    st.setdefault('lobby_t', time.time())
+                    if time.time() - st['lobby_t'] > 180:
+                        log(self.name, self.code, 'lobby waited 3 minutes; another room'); mark_full(self.code); unclaim(self.code, self.who)
+                        self.code = None; self.pk = None; break
+                else: st.pop('lobby_t', None)
                 if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
                     nr = len(st.get('ready', ()))
                     if nr != st.get('nr'): st['nr'], st['nr_t'] = nr, time.time()
