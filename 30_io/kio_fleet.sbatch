@@ -8,6 +8,7 @@
 #   EGRESS=wg:<WireGuard config>     a Proton or WARP config through wireproxy, e.g. wg:$HOME/.config/proton_wg/saas5.conf
 #   EGRESS=tsnc:<address>:<port>     a SOCKS proxy on a Tailscale device (oci-1's chains, the iPhone), bridged by tailscale nc
 #   EGRESS=exit:<address>            a Tailscale exit node (the Pixel, the Oracle VMs)
+#   EGRESS=gw:<name>                 an HTTP proxy of the egress gateway, by its name (e.g. laptop_proton1, nat_orcd-dtn001)
 #   REQUIRE=<address prefix>         stop unless the egress address starts with it (18.29. for the phones)
 # Five minutes before the 3-hour limit the job submits its successor with the same EGRESS, K, and FIRST.
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
@@ -21,9 +22,11 @@ case "$EGRESS" in
   # ts_up.sh sets its own P (tailscaled's SOCKS port), so the bridge's port is chosen after it
   tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & sleep 2; PROXY=socks5h://127.0.0.1:$Q ;;
   exit:*) source $TSD/ts_up.sh; $TS set --exit-node=${EGRESS#exit:}; sleep 5; PROXY=socks5h://$TS_SOCKS ;;
+  # an HTTP proxy the egress gateway lists by name (~/.cache/wb_broker/egresses.d/*: name, URL, address, kind, time, ok), read here so its password stays out of the job's command line
+  gw:*) PROXY=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/*); [ -z "$PROXY" ] && { echo "gateway egress ${EGRESS#gw:} not listed or down"; exit 0; } ;;
   *) echo "unknown EGRESS $EGRESS"; exit 1 ;;
 esac
-ADDR=$(curl -s --max-time 20 ${PROXY:+--proxy $PROXY} https://checkip.amazonaws.com); echo "$(date '+%F %T') egress $EGRESS proxy ${PROXY:-none} address $ADDR"
+ADDR=$(curl -s --max-time 20 ${PROXY:+--proxy $PROXY} https://checkip.amazonaws.com); echo "$(date '+%F %T') egress $EGRESS proxy $(echo ${PROXY:-none} | sed "s|//[^@]*@|//|") address $ADDR"
 # a phone egress (REQUIRE=18.29.) runs only while the phone is on MIT SECURE, never over its cellular data; a job finding another address stops and submits no successor
 # a direct job on a node with another address resubmits itself pinned to every healthy node of the REQUIRE address in egress_map.csv (PIN, kept
 # by successors); with no mapped node it excludes the nodes tried (EXCL, colon-joined since --export splits on commas; 12 tries)
@@ -39,6 +42,8 @@ export PROXY
 timeout -k 30 10380 /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001}
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
 # PIN (e.g. "-p mit_data_transfer -w dtn001"; passed in the environment, since a pin holds commas) keeps a direct job's successor on the same node, and so the same cluster address
+# the pin is recomputed for the address at each resubmit, since an inherited one-node pin (-w node3312) waited 90 min for its node (Nov 9)
+if [ -n "${PIN:-}" ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then NEW=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null); [ -n "$NEW" ] && PIN=$NEW; export PIN; fi
 if [ -n "${PIN:-}" ]; then SUB="sbatch --parsable $PIN"; else SUB="bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable"; fi
 # retried for 20 minutes while the per-user submit cap refuses it (dtn001 and dtn002 chains ended on QOSMaxSubmitJobPerUserLimit, Nov 8)
 for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
