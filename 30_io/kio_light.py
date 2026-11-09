@@ -100,7 +100,7 @@ def touch(code):
 # One join pacer a job: the site caps joins per network ('Too many joins from this network'), so a job's bots, which share one
 # egress, send join requests one at a time, GATE['gap'] seconds apart; a refusal pauses every bot of the job for 3 minutes and
 # widens the gap, and each join taken narrows it (2026-11-09: 29 bots retrying on their own drew 402 refusals to 76 joins in 4 minutes).
-GATE = {'gap': float(os.environ.get('JOIN_GAP', '20')), 'last': 0.0, 'until': 0.0, 'lock': None}
+GATE = {'gap': float(os.environ.get('JOIN_GAP', '10')), 'last': 0.0, 'until': 0.0, 'lock': None}
 async def join_slot():
     if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
     async with GATE['lock']:
@@ -195,38 +195,27 @@ class Bot:
         await self.play(d, tok)
     async def room_once(self):
         if self.rated and not self.code: return await self.rated_once()
-        # keep the claimed room; else claim the room with a free seat and the most players (a full room joins the list once a seat opens)
+        # the bot waits for its job's join slot before it claims a room: a claim taken first sat through the job's queue (30 bots, 20 to 90 s
+        # apart, 120 s pauses), up to half an hour, with no bot seated in the room (2026-11-09 15:25 ET: 542 bots seated of about 1,800);
+        # the token lives about a minute, so it is fetched after the slot too
+        last0 = GATE['last']; await join_slot()
+        rs = await rooms_cached(self.s)
         if not self.code:
-            rs = await rooms_cached(self.s); now = time.time()
+            now = time.time()
             # rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
             rs = [x for x in rs if x.get('phase') != 'over' and x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
             rs.sort(key=lambda x: (x.get('phase') != 'lobby', x['maxPlayers'] - x['players'] < 2, -x['players']))
             for x in rs:
                 if claim(x['code'], self.who): self.code = x['code']; break
-            if not self.code: await asyncio.sleep(30); return
-        else:  # a claimed room the list no longer names is gone: drop it without spending a join
-            rs = await rooms_cached(self.s)
+            if not self.code: GATE['last'] = last0; await asyncio.sleep(30); return
+        else:  # a kept room (a rejoin, a refused name, a stale token): drop it if the whole list lacks it or another bot's claim holds it
             if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}:
-                unclaim(self.code, self.who)
-                self.code = None; self.pk = None; return
-        last0 = GATE['last']; await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
-        # the wait can last 90 s, in which a room often fills or ends (2026-11-09 13:05-13:16 ET: 310 full and 229 gone of 1,379 tries):
-        # check the room against the job's shared list, and on a full or ended room give the slot back without a join
-        if not self.pk or self.pk[0] != self.code:
-            # the list is shared and read at most every 20 s: about 40 pages, which an 8 s age would ask of every job 5 times a second
-            x = next((x for x in await rooms_cached(self.s) if x['code'] == self.code), None)
-            if (not x and RL.get('whole')) or (x and (x.get('phase') == 'over' or x['players'] >= x['maxPlayers'])):
-                GATE['last'] = last0
-                unclaim(self.code, self.who)
-                self.code = None; return
-        # the wait for a slot can pass 20 minutes (30 bots a job, 90 s apart), when a claim counts as stale and another bot may take the
-        # room (2026-11-09: VXSB, claimed by 'life' about 12:43, taken and dropped by 'suit' at 13:07, joined by both 'life' and 'trade'):
-        # a bot joins only while the claim is still its own, and refreshes it
-        o = owner(self.code)
-        if o is None and claim(self.code, self.who): o = self.who
-        if o != self.who:
-            GATE['last'] = last0; log(self.name, self.code, 'claim taken by', o, 'during the wait; another room'); self.code = None; self.pk = None; return
+                GATE['last'] = last0; unclaim(self.code, self.who); self.code = None; self.pk = None; return
+            o = owner(self.code)
+            if o is None and claim(self.code, self.who): o = self.who
+            if o != self.who:
+                GATE['last'] = last0; log(self.name, self.code, 'claim held by', o, '; another room'); self.code = None; self.pk = None; return
         touch(self.code)
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
