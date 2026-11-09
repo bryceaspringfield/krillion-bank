@@ -26,13 +26,16 @@ for jid, name, state in fleet:
         out = subprocess.run(['scontrol', 'show', 'job', jid], capture_output=True, text=True).stdout
         m = re.search(r'EGRESS=gw:([^,\s]+)', out)
         if m: used.add('gw:' + m.group(1))
+# gateway names the scaler skips (30_io/scale_block.txt): mint_mit, whose proxy passed the address check and then aborted all 299 room
+# connections of job 28464422 (Proxy CONNECT aborted, 2026-11-09)
+BLOCK = {l.split('#')[0].strip() for l in open(H + '30_io/scale_block.txt') if l.split('#')[0].strip()} if os.path.exists(H + '30_io/scale_block.txt') else set()
 nxt = max([f for f in firsts if f >= 6001] + [5901]) + 100
 for f in glob.glob(os.path.expanduser('~/.cache/wb_broker/egresses.d/*')):
     for line in open(f, errors='replace'):
         p = line.rstrip('\n').split('\t')
         if len(p) < 6 or p[5] != '1' or not p[2]: continue
         name, addr = p[0], p[2]
-        if addr in used or 'gw:' + name in used: continue
+        if addr in used or 'gw:' + name in used or name in BLOCK: continue
         r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS=gw:{name},REQUIRE=,PIN=,K={K},FIRST={nxt}',
                             '-J', f'krill_fleet_{nxt}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
         log('fleet job on', name, addr, 'first', nxt, (r.stdout.strip().splitlines() or [''])[-1])

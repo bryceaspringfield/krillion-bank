@@ -1,0 +1,2 @@
+# gateway egress names the scaler skips, one a line, with the reason
+mint_mit
