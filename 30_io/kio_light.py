@@ -197,6 +197,14 @@ class Bot:
                 GATE['last'] = last0
                 unclaim(self.code, self.who)
                 self.code = None; return
+        # the wait for a slot can pass 20 minutes (30 bots a job, 90 s apart), when a claim counts as stale and another bot may take the
+        # room (2026-11-09: VXSB, claimed by 'life' about 12:43, taken and dropped by 'suit' at 13:07, joined by both 'life' and 'trade'):
+        # a bot joins only while the claim is still its own, and refreshes it
+        o = owner(self.code)
+        if o is None and claim(self.code, self.who): o = self.who
+        if o != self.who:
+            GATE['last'] = last0; log(self.name, self.code, 'claim taken by', o, 'during the wait; another room'); self.code = None; self.pk = None; return
+        touch(self.code)
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
