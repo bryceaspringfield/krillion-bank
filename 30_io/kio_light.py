@@ -8,7 +8,7 @@
 # room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
 #   python kio_light.py K FIRST          K bots numbered FIRST on; their number picks the name (io/bot_names.json)
 # Bots start on an AR(1) path, n(t) = n(t-1) + (1 - PHI) * (K - n(t-1)) a minute (PHI 0.924: 95% of K by minute 38).
-import asyncio, json, os, re, sys, time, random, glob
+import asyncio, json, os, re, sys, time, random, glob, subprocess
 from curl_cffi.requests import AsyncSession
 from curl_cffi import CurlHttpVersion
 H = '/home/baspring/projects/independent/krillion/'
@@ -33,14 +33,30 @@ HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party', 
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 SPOOL = os.environ.get('SPOOL', H + '30_io/guest_spool')  # shared by every fleet job: one minter on a cluster address (guests work from any address)
+JOB = os.environ.get('SLURM_JOB_ID', str(os.getpid()))
+def reclaim():
+    # a guest held by a job no longer running (guest_*.json.taken.<job>) goes back to SPOOL while its 12 hours last (its mtime is the mint time)
+    try: live = set(subprocess.run(['squeue', '-u', os.environ.get('USER', ''), '-h', '-o', '%A'], capture_output=True, text=True, timeout=60).stdout.split())
+    except Exception: return 0
+    if not live: return 0
+    n = 0
+    for f in glob.glob(SPOOL + '/guest_*.json.taken.*'):
+        j = f.rsplit('.', 1)[1]
+        try:
+            if j in live: continue
+            if time.time() - os.path.getmtime(f) > 11 * 3600: os.remove(f); continue
+            os.rename(f, f.split('.taken.')[0]); n += 1
+        except OSError: pass
+    return n
 async def guest():
-    # the oldest unused guest kio_mint.py left in SPOOL, taken by rename so two bots never share one
+    # the oldest unused guest kio_mint.py left in SPOOL, taken by rename so two bots never share one; the file stays, tagged with
+    # this job's ID, until the guest is spent, so a cancelled job's guests serve the next job
     while True:
         for f in sorted(glob.glob(SPOOL + '/guest_*.json')):
-            t = f + '.taken'
+            t = f + '.taken.' + JOB
             try: os.rename(f, t)
             except OSError: continue
-            g = json.load(open(t)); os.remove(t); return g
+            return json.load(open(t)), os.path.getmtime(t), t
         await asyncio.sleep(3)
 
 def claim(code, who):
@@ -64,8 +80,9 @@ async def join_slot():
         if w > 0: await asyncio.sleep(w)
         GATE['last'] = time.time()
 def join_result(ok, toomany):
-    if toomany: GATE['gap'] = min(300.0, GATE['gap'] * 1.5); GATE['until'] = time.time() + 180; log('join gap', round(GATE['gap'], 1), 's after a refusal')
-    elif ok: GATE['gap'] = max(4.0, GATE['gap'] * 0.95)
+    if toomany: GATE['gap'] = min(90.0, GATE['gap'] * 1.25); GATE['until'] = time.time() + 120; log('join gap', round(GATE['gap'], 1), 's after a refusal')
+    elif ok: GATE['gap'] = max(4.0, GATE['gap'] * 0.9)
+FULL = {}  # room code -> time a join found it full; the job's bots skip it for 10 minutes
 # the room list, read once every 20 s a job and shared by its bots
 RL = {'t': 0.0, 'rooms': [], 'lock': None}
 async def rooms_cached(s):
@@ -91,7 +108,7 @@ class Bot:
         return r.json().get('token') if r.status_code == 200 else None
     async def run(self):
         while time.time() < END:
-            g = await guest(); t_guest = time.time()
+            g, t_guest, gf = await guest()
             # HTTP/1.1: the room WebSocket over HTTP/2 broke with curl error 16
             async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None) as s:
                 self.s = s
@@ -99,20 +116,24 @@ class Bot:
                 while time.time() < END and time.time() - t_guest < 11.5 * 3600:
                     try: await self.room_once()
                     except Exception as e: log(self.name, 'room error', str(e)[:100]); await asyncio.sleep(10)
+            if time.time() - t_guest >= 11.5 * 3600:
+                try: os.remove(gf)
+                except OSError: pass
     async def room_once(self):
         # keep the claimed room; else claim the room with a free seat and the most players (a full room joins the list once a seat opens)
         if not self.code:
-            rs = await rooms_cached(self.s); rs = [x for x in rs if x.get('phase') != 'over' and x['players'] < x['maxPlayers'] and x['players'] > 0]
-            rs.sort(key=lambda x: (-x['players'], -x['maxPlayers']))
+            rs = await rooms_cached(self.s); now = time.time()
+            rs = [x for x in rs if x.get('phase') != 'over' and x['players'] < x['maxPlayers'] and x['players'] > 0 and now - FULL.get(x['code'], 0) > 600]
+            rs.sort(key=lambda x: (x.get('phase') != 'lobby', x['maxPlayers'] - x['players'] < 2, -x['players']))
             for x in rs:
                 if claim(x['code'], self.name): self.code = x['code']; break
             if not self.code: await asyncio.sleep(30); return
+        await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
         tok = await self.token()
         if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
         # a guest still seated after a dropped socket rejoins with its playerKey, as the page does (a fresh join answers 'already in a lobby')
         body = {'name': self.name, 'character': 'krill', 'seen': [], 'guestToken': tok}
         if getattr(self, 'pk', None) and self.pk[0] == self.code: body['playerKey'] = self.pk[1]
-        await join_slot()
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
@@ -122,7 +143,8 @@ class Bot:
             # an idle kick or a host's removal refuses the old playerKey only: a fresh join takes a new seat in the same room
             if ('kicked' in str(err).lower() or 'removed you' in str(err).lower()) and 'playerKey' in body:
                 self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat'); return
-            if 'full' in str(err).lower(): log(self.name, self.code, 'full; another room')
+            if 'expired' in str(err).lower(): touch(self.code); return  # a stale token: the next try fetches a new one
+            if 'full' in str(err).lower(): FULL[self.code] = time.time(); log(self.name, self.code, 'full; another room')
             log(self.name, self.code, 'join refused', err)
             try: os.remove(CL + self.code)
             except OSError: pass
@@ -221,6 +243,7 @@ class Bot:
         return c[0] if c else None
 
 async def main():
+    log('guests reclaimed from ended jobs', reclaim())
     bots, n = [], 0.0
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
