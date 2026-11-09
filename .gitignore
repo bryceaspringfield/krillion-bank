@@ -72,4 +72,5 @@ paced/
 30_io/guest_spool/
 20_endless/*.json
 30_io/claims/
+30_io/full/
 30_io/light/
