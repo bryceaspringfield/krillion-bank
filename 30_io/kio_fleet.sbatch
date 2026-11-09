@@ -25,16 +25,20 @@ case "$EGRESS" in
 esac
 ADDR=$(curl -s --max-time 20 ${PROXY:+--proxy $PROXY} https://checkip.amazonaws.com); echo "$(date '+%F %T') egress $EGRESS proxy ${PROXY:-none} address $ADDR"
 # a phone egress (REQUIRE=18.29.) runs only while the phone is on MIT SECURE, never over its cellular data; a job finding another address stops and submits no successor
-# a direct job on a node with another address resubmits itself excluding that node (EXCL grows; 12 tries), since the address tables age
-if [ "$EGRESS" = direct ] && [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]] && [ $(echo "${EXCL:-}" | tr ',' '\n' | grep -c .) -lt 12 ]; then
-  EXCL=${EXCL:+$EXCL,}$(hostname -s); echo "$(hostname -s) is $ADDR; resubmitting without $EXCL"
-  sbatch --parsable ${PIN:-} --exclude=$EXCL -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=direct,REQUIRE=$REQUIRE,PIN="${PIN:-}",EXCL=$EXCL,K=${K:-24},FIRST=${FIRST:-1001} -J $SLURM_JOB_NAME $0; exit 0; fi
+# a direct job on a node with another address resubmits itself pinned to every healthy node of the REQUIRE address in egress_map.csv (PIN, kept
+# by successors); with no mapped node it excludes the nodes tried (EXCL, colon-joined since --export splits on commas; 12 tries)
+if [ "$EGRESS" = direct ] && [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]] && [ $(echo "${EXCL:-}" | tr ':' '\n' | grep -c .) -lt 12 ]; then
+  EXCL=${EXCL:+$EXCL:}$(hostname -s)
+  [[ "$REQUIRE" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && PIN=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null)
+  if [ -n "$PIN" ]; then X=; else X="--exclude=${EXCL//:/,}"; fi
+  export PIN EXCL; echo "$(hostname -s) is $ADDR; resubmitting with ${PIN:-$X}"
+  sbatch --parsable $PIN $X -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=direct,REQUIRE=$REQUIRE,K=${K:-24},FIRST=${FIRST:-1001} -J $SLURM_JOB_NAME /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch; exit 0; fi
 if [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]; then echo "address $ADDR lacks $REQUIRE; stopping"; kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }; exit 0; fi
 export PROXY
 # a hard stop 7 minutes before the limit, since a bot hung past HOURS let Slurm kill the job before it named its successor (saas5 and saas9, Nov 8)
 timeout -k 30 10380 /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001}
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
-# PIN (e.g. "-p mit_data_transfer -w dtn001") keeps a direct job's successor on the same node, and so the same cluster address
+# PIN (e.g. "-p mit_data_transfer -w dtn001"; passed in the environment, since a pin holds commas) keeps a direct job's successor on the same node, and so the same cluster address
 if [ -n "${PIN:-}" ]; then SUB="sbatch --parsable $PIN"; else SUB="bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable"; fi
 # retried for 20 minutes while the per-user submit cap refuses it (dtn001 and dtn002 chains ended on QOSMaxSubmitJobPerUserLimit, Nov 8)
-for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},PIN="${PIN:-}",K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
+for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
