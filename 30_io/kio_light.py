@@ -116,16 +116,18 @@ RL = {'t': 0.0, 'rooms': [], 'lock': None}
 async def rooms_cached(s, age=20):
     if RL['lock'] is None: RL['lock'] = asyncio.Lock()
     async with RL['lock']:
-        if time.time() - RL['t'] > age: RL['rooms'] = await rooms(s); RL['t'] = time.time()
+        if time.time() - RL['t'] > age: RL['rooms'], RL['whole'] = await rooms(s); RL['t'] = time.time()
     return RL['rooms']
 async def rooms(s):
+    # every page to the list's end (50 rooms a page): a 30-page cap read 1,500 of about 2,000 rooms, and bots left the rest as ended
+    # (2026-11-09 14:46-15:01 ET: 1,364 exits); the second value says whether the whole list was read
     out, cur = [], None
-    for _ in range(30):
+    for _ in range(400):
         r = await s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
-        if r.status_code != 200: break
+        if r.status_code != 200: return out, False
         d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
-        if not cur: break
-    return out
+        if not cur: return out, True
+    return out, False
 
 # Display names: a fresh join takes a real player's name seen in any room (names ending in a digit left out, which keeps copies of
 # copies out) with one random digit appended, or the bot's top noun. The mode file 30_io/names/mode says 'copy' (always a copied name)
@@ -205,15 +207,16 @@ class Bot:
             if not self.code: await asyncio.sleep(30); return
         else:  # a claimed room the list no longer names is gone: drop it without spending a join
             rs = await rooms_cached(self.s)
-            if rs and self.code not in {x['code'] for x in rs}:
+            if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}:
                 unclaim(self.code, self.who)
                 self.code = None; self.pk = None; return
         last0 = GATE['last']; await join_slot()  # the token lives about a minute, so it is fetched after the wait for a join slot
         # the wait can last 90 s, in which a room often fills or ends (2026-11-09 13:05-13:16 ET: 310 full and 229 gone of 1,379 tries):
-        # check the room against a list at most 8 s old, and on a full or ended room give the slot back without a join
+        # check the room against the job's shared list, and on a full or ended room give the slot back without a join
         if not self.pk or self.pk[0] != self.code:
-            x = next((x for x in await rooms_cached(self.s, 8) if x['code'] == self.code), None)
-            if not x or x.get('phase') == 'over' or x['players'] >= x['maxPlayers']:
+            # the list is shared and read at most every 20 s: about 40 pages, which an 8 s age would ask of every job 5 times a second
+            x = next((x for x in await rooms_cached(self.s) if x['code'] == self.code), None)
+            if (not x and RL.get('whole')) or (x and (x.get('phase') == 'over' or x['players'] >= x['maxPlayers'])):
                 GATE['last'] = last0
                 unclaim(self.code, self.who)
                 self.code = None; return
@@ -300,7 +303,7 @@ class Bot:
                 # guest (a guest sits in one lobby at a time) and another room
                 if time.time() - st['act'] > 600:
                     rs = await rooms_cached(self.s); x = next((x for x in rs if x['code'] == self.code), None)
-                    if x and x.get('phase') != 'over' and x['players'] >= 2: st['act'] = time.time(); continue
+                    if (x and x.get('phase') != 'over' and x['players'] >= 2) or (not x and not RL.get('whole')): st['act'] = time.time(); continue
                     if not x:  # the room is gone, which frees the guest for another room
                         log(self.name, self.code, 'quiet and gone; another room')
                         unclaim(self.code, self.who)
@@ -312,7 +315,7 @@ class Bot:
                 # another room at once (2026-11-09 13:45 ET: 181 of 744 seated bots sat in rooms the list no longer named)
                 if time.time() - st.get('seen_t', 0) > 30:
                     st['seen_t'] = time.time(); rs = await rooms_cached(self.s)
-                    if rs and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
+                    if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
                     else: st['missing'] = 0
                     if st['missing'] >= 2:
                         log(self.name, self.code, 'gone from the room list; another room'); unclaim(self.code, self.who)

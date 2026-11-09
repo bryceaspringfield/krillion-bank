@@ -14,7 +14,7 @@ EVERY = 60
 
 def rooms():
     out, cur = [], None
-    for _ in range(60):
+    for _ in range(400):
         r = requests.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, impersonate='chrome', timeout=20)
         if r.status_code != 200: return None
         d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
