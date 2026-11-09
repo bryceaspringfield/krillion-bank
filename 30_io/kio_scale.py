@@ -5,7 +5,7 @@
 import glob, os, re, subprocess, time
 H = '/home/baspring/projects/independent/krillion/'
 LOGS = H + '99_overall/output/logs/'
-K = int(os.environ.get('K', '30')); MINT_MAX = int(os.environ.get('MINT_MAX', '40'))
+K = int(os.environ.get('K', '30')); PHI = os.environ.get('PHI', '0.8')  # PHI 0.8: a new job's bots reach 95% in about 13 minutes; MINT_MAX = int(os.environ.get('MINT_MAX', '40'))
 AUTOSUB = ['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable']
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
@@ -36,13 +36,13 @@ for f in glob.glob(os.path.expanduser('~/.cache/wb_broker/egresses.d/*')):
         if len(p) < 6 or p[5] != '1' or not p[2]: continue
         name, addr = p[0], p[2]
         if addr in used or 'gw:' + name in used or name in BLOCK: continue
-        r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS=gw:{name},REQUIRE=,PIN=,K={K},FIRST={nxt}',
+        r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS=gw:{name},REQUIRE=,PIN=,K={K},FIRST={nxt},PHI={PHI}',
                             '-J', f'krill_fleet_{nxt}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
         log('fleet job on', name, addr, 'first', nxt, (r.stdout.strip().splitlines() or [''])[-1])
         used.add(addr); nxt += 100
 # More bots on an address until the site refuses its joins: every running job's log gives its egress, address, bot count (K), the
-# bots seen in a room in the last 5 minutes, and the join refusals in the last 30; an address with no refusal, 80% of its bots in rooms,
-# and its newest job up 40 minutes gets another K-bot job on the same egress (WireGuard configs excepted: a second connection on one
+# bots seen in a room in the last 5 minutes, and the join refusals in the last 30; an address with at most 3 refusals, 70% of its bots in rooms,
+# and its newest job up 15 minutes gets another job (60 bots with no refusal, 30 with up to 3) on the same egress (WireGuard configs excepted: a second connection on one
 # key drops the first).
 import datetime
 def hms(t): return t.strftime('%H:%M:%S')
@@ -68,11 +68,12 @@ for jid, name, state in fleet:
 for addr, js in sorted(addr_jobs.items()):
     K_, IN, REF, UP = sum(j['k'] for j in js), sum(j['inroom'] for j in js), sum(j['refused'] for j in js), min(j['up'] for j in js)
     eg = next((j['egress'] for j in js if not j['egress'].startswith('wg:')), None)
-    grow = eg and REF == 0 and K_ and IN >= 0.8 * K_ and UP >= 40
+    grow = eg and REF <= 3 and K_ and IN >= 0.7 * K_ and UP >= 15
+    step = 60 if REF == 0 else 30
     log('address', addr, 'jobs', len(js), 'bots', K_, 'in rooms', IN, 'refusals 30m', REF, 'newest up', round(UP), 'min', '-> more' if grow else '')
     if not grow: continue
     req = '18.29.' if addr.startswith('18.29.') and eg.startswith('exit:') else (addr if eg == 'direct' else '')
-    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={K},FIRST={nxt}',
+    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={step},FIRST={nxt},PHI={PHI}',
                         '-J', f'krill_fleet_{nxt}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
     log('  more bots on', addr, 'via', eg.split('@')[-1], 'first', nxt, (r.stdout.strip().splitlines() or [''])[-1]); nxt += 100
 spool = len(glob.glob(H + '30_io/guest_spool/guest_*.json'))
