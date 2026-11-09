@@ -273,6 +273,7 @@ class Bot:
                 if st.get('dup'):  # another bot holds this room's claim: this bot leaves, with a fresh guest since the old one stays seated
                     log(self.name, self.code, 'room held by', st['dup'], '; leaving'); self.code = None; self.pk = None; self.newguest = True; break
                 if msg:
+                    if '"pong"' not in msg[:20]: st['rx'] = time.time()
                     try: m = json.loads(msg)
                     except ValueError: m = {}
                     if not isinstance(m, dict): m = {}
@@ -300,13 +301,14 @@ class Bot:
                     log(self.name, self.code, 'quiet and empty; a new guest')
                     unclaim(self.code, self.who)
                     self.code = None; self.pk = None; self.newguest = True; break
-                # a room absent from two room lists in a row (30 s apart) has ended: its seat holds the guest no longer, so the bot takes
-                # another room at once (2026-11-09 13:45 ET: 181 of 744 seated bots sat in rooms the list no longer named)
+                # a room has ended when 4 whole room lists in a row (30 s apart) lack it and its socket has sent no update in 90 s: one
+                # whole read (37 s, 40 pages over a changing list) misses about a fifth of live rooms (2026-11-09 16:00 ET: 291 of 1,431),
+                # and a rule of 2 misses alone sent bots out of 1,428 rooms in 15 minutes
                 if time.time() - st.get('seen_t', 0) > 30:
                     st['seen_t'] = time.time(); rs = await rooms_cached(self.s)
                     if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
                     else: st['missing'] = 0
-                    if st['missing'] >= 2:
+                    if st['missing'] >= 4 and time.time() - st.get('rx', time.time()) > 90:
                         log(self.name, self.code, 'gone from the room list; another room'); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 if time.time() - st.get('said', 0) > 30:

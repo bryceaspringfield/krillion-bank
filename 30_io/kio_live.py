@@ -48,9 +48,13 @@ def seats():
                 out.append((code, nm, None, jid))
     return out
 
+PREV = {}
 def build():
+    # a whole read misses about a fifth of live rooms (the list changes during its 40 pages), so a room seen in either of the
+    # last two reads counts, with the newer read's fields
     rs = rooms()
     if rs is None: return None
+    cur = {x['code']: x for x in rs}; merged = {**PREV, **cur}; PREV.clear(); PREV.update(cur); rs = list(merged.values())
     seat = {}
     for code, nm, since, jid in seats(): seat.setdefault(code, []).append([nm, since])
     # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
