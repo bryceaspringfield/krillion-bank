@@ -22,11 +22,15 @@ def canon(q):
     for p, r in SYN: x = re.sub(p, r, x)
     x = re.sub(r'(?<!with )\b(an?|the|one|any)\b', ' ', x)  # the letter of a letter prompt (starting with A) stays
     return ' '.join(re.sub(r'(?<=[a-z]{3})s\b', '', w) for w in re.findall(r'[a-z0-9]+', x))
+# the letter or number a prompt names (starts with M, 5 letters, top 10): two prompts naming different ones never match, since a fuzzy
+# score of "starts with B" against "starts with M" passes 0.7 and filed Brazil and Sweden under M (2026-11-09)
+tag = lambda x: tuple(sorted(re.findall(r"\b(?:starts?|starting|begins?|beginning|ends?|ending|with the letter|letter) (?:with )?(?:the letter )?([a-z])\b(?!\s+[a-z])", x.lower().replace('’', "'").rstrip('?.!')) + re.findall(r'\d+', x)))
 words = lambda x: frozenset(w for w in re.findall(r'[a-z0-9]+', x.lower()) if w not in STOP)
 class Matcher:
     def __init__(self, prompts):
         self.W = {key(q): words(q) for q in prompts}
         self.C = {canon(q): key(q) for q in prompts}
+        self.T = {key(q): tag(q) for q in prompts}
         self.idx = {}
         for k, w in self.W.items():
             for x in w: self.idx.setdefault(x, set()).add(k)
@@ -35,6 +39,8 @@ class Matcher:
         if k in self.W: return k, 1.0
         if canon(q) in self.C: return self.C[canon(q)], 0.99
         cands = set().union(*[self.idx.get(x, set()) for x in qw]) if qw else set()
+        T = getattr(self, 'T', None); t = tag(q)  # a Matcher pickled before 2026-11-09 has no T
+        if T is not None: cands = {kk for kk in cands if T[kk] == t}
         sc = lambda kk: 0.6 * len(qw & self.W[kk]) / max(1, len(qw | self.W[kk])) + 0.4 * difflib.SequenceMatcher(None, k, kk).ratio()
         b = max(cands, key=sc, default=None)
         return (b, sc(b)) if b and sc(b) >= floor else (None, 0)
