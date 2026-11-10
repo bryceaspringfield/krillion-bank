@@ -144,6 +144,9 @@ GATE = {'gap': float(os.environ.get('JOIN_GAP', '6')), 'last': 0.0, 'until': 0.0
 # the site limits joins by exit address, and groups sharing one (up to 18 on a WARP address) paced themselves apart, drew 'too many
 # joins' refusals, and sat out 2-minute pauses (2026-11-10 13:30 ET: one WARP address took 21 joins a minute for 11 groups, the busiest
 # about 51): each group registers in 30_io/gate/<address>/ and keeps its joins at least (groups on the address) x 60 / ADDR_RATE s apart
+# off (2026-11-10 14:28 ET): with every group applying its own refusals to the shared rate, three of the four WARP addresses fell to
+# 3 to 4.5 joins a minute, and the fleet took 644 joins in 10 minutes against 2,266 with each group pacing alone
+ADDR_PACE = False
 ADDR_RATE = 45  # joins a minute an exit address is given, under the 51 measured at the busiest WARP addresses (2026-11-10)
 ADDRK = {'addr': os.environ.get('ADDR', '').strip(), 'n': 0, 'ok': 0, 'tm': 0, 'rate': float(ADDR_RATE)}
 def addr_share():
@@ -174,7 +177,7 @@ def addr_share():
 async def join_slot():
     if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
     async with GATE['lock']:
-        w = max(GATE['until'], GATE['last'] + max(GATE['gap'], GATE['floor'])) - time.time()
+        w = max(GATE['until'], GATE['last'] + max(GATE['gap'], GATE['floor'] if ADDR_PACE else 0)) - time.time()
         if w > 0: await asyncio.sleep(w)
         GATE['last'] = time.time()
 def join_result(ok, toomany):
