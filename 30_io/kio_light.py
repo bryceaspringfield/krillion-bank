@@ -116,6 +116,7 @@ FULL = {}  # room code -> time a join found it full; every job's bots skip it fo
 # a full room is shared across jobs as 30_io/full/<code> (its mtime the refusal): each job's bots had retried the same full rooms
 # (2026-11-09 16:26-16:41 ET: 3,521 full refusals against 349 joins, up to 24 on one room); read with the room list every 20 s
 FD = H + '30_io/full/'; os.makedirs(FD, exist_ok=True)
+RJ = H + '30_io/rejoin/'; os.makedirs(RJ, exist_ok=True)
 def mark_full(code):
     FULL[code] = time.time()
     try: open(FD + code, 'w').close()
@@ -228,9 +229,18 @@ class Bot:
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
             # are often none (16:31-16:41 ET: 142 of 509 rooms refusing a join as full listed 3 or more free seats, all in a round)
-            rs.sort(key=lambda x: (x.get('phase') not in ('lobby', 'countdown'), -x['players'] / x['maxPlayers'], -x['players']))
+            rj = set()
+            try: rj = {e.name for e in os.scandir(RJ) if time.time() - e.stat().st_mtime < 900}
+            except OSError: pass
+            rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown'), -x['players'] / x['maxPlayers'], -x['players']))
             for x in rs:
-                if claim(x['code'], self.who): self.code = x['code']; break
+                if claim(x['code'], self.who):
+                    self.code = x['code']
+                    if x['code'] in rj:
+                        try: os.remove(RJ + x['code'])
+                        except OSError: pass
+                        log(self.name, x['code'], 'rejoining a room a dead bot left')
+                    break
             if not self.code: GATE['last'] = last0; await asyncio.sleep(30); return
         else:  # a kept room (a rejoin, a refused name, a stale token): drop it if the whole list lacks it or another bot's claim holds it
             if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}:
@@ -368,6 +378,11 @@ class Bot:
                         log(self.name, self.code, 'lobby waited 3 minutes; another room'); mark_full(self.code); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else: st.pop('lobby_t', None)
+                # a host bot keeps its table at 6 to 8 seats (the room page's SEATS setting, at least the players seated; 2026-11-09)
+                if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue') and st.get('maxp') and time.time() - st.get('seats_t', 0) > 30:
+                    want = max(len(st['all']), 6) if st['maxp'] < 6 else (max(len(st['all']), 8) if st['maxp'] > 8 else None)
+                    if want and want != st['maxp']:
+                        st['seats_t'] = time.time(); await act({'type': 'settings', 'settings': {'maxPlayers': want}}); log(self.name, self.code, 'seats', st['maxp'], 'to', want)
                 if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
                     # 3 or more connected, ready players (the bot counted) and nobody joining or leaving for 60 s, or a full room (2026-11-09:
                     # with a 20 s wait a player left as the game started, leaving 2)
@@ -539,6 +554,12 @@ async def leave_ended():
         try: os.rename(f, f + '.left'); d = json.load(open(f + '.left'))
         except (OSError, ValueError): continue
         seats += [(b['code'], b['pk']) for b in d.get('bots', []) if b.get('pk')]
+        # each room of a dead bot process goes to the rejoin queue (30_io/rejoin/<code>): the next free bot of any job takes it first,
+        # since a stalled or killed bot's seat is kicked for idling and nothing rejoined it (2026-11-09: beer in HRLF, leaf in DURM)
+        for b in d.get('bots', []):
+            if b.get('code'):
+                try: open(RJ + b['code'], 'w').close()
+                except OSError: pass
     if seats:
         async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
             await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
