@@ -369,9 +369,11 @@ class Bot:
                         self.code = None; self.pk = None; break
                 else: st.pop('lobby_t', None)
                 if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
-                    nr = len(st.get('ready', ()))
-                    if nr != st.get('nr'): st['nr'], st['nr_t'] = nr, time.time()
-                    if nr >= 3 and len(st['all']) >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 20) and time.time() - st.get('start_t', 0) > 15:
+                    # 3 or more connected, ready players (the bot counted) and nobody joining or leaving for 60 s, or a full room (2026-11-09:
+                    # with a 20 s wait a player left as the game started, leaving 2)
+                    nr = len(st.get('ready', ())); roster = frozenset(st.get('ready', ()))
+                    if roster != st.get('roster'): st['roster'], st['nr_t'] = roster, time.time()
+                    if nr >= 3 and len(st['all']) >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 60) and time.time() - st.get('start_t', 0) > 15:
                         st['start_t'] = time.time(); await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
