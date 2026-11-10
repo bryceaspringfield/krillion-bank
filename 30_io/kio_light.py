@@ -395,7 +395,8 @@ class Bot:
                     if 'join_t' not in st or ids - st.get('seen_ids', frozenset()): st['join_t'] = now
                     st['seen_ids'] = ids | st.get('seen_ids', frozenset())
                     host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
-                    quiet = now - st['join_t'] > 60
+                    # a lobby of 1 or 2 connected players (the bot counted) is left 15 s after the last join, a larger one after 60 s (2026-11-09)
+                    quiet = now - st['join_t'] > (15 if len(st.get('conn', ids)) <= 2 else 60)
                     if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
