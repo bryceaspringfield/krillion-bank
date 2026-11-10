@@ -271,9 +271,19 @@ class Bot:
         await self.play(d, tok)
     async def play(self, d, tok):
         me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code, 'as', self.jname)
-        self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time()), 'pid': me, 'pk': pk}; code0 = self.code
+        code0 = self.code
         url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
-        ws = await self.s.ws_connect(url, headers=HDR)
+        # the seat counts (status file, page) only once the room socket opens; a socket refused twice leaves the seat and the room,
+        # since the site kicks a seat with no socket for idling while the page had shown the bot seated (2026-11-09: debate in LTWF,
+        # its proxy aborting CONNECT)
+        ws = None
+        for _try in range(2):
+            try: ws = await self.s.ws_connect(url, headers=HDR); break
+            except Exception as e: err = e; await asyncio.sleep(3)
+        if ws is None:
+            log(self.name, code0, 'room socket failed; seat left', str(err)[:80]); await leave_seat(self.s, code0, pk)
+            unclaim(code0, self.who); self.code = None; self.pk = None; await asyncio.sleep(10); return
+        self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time()), 'pid': me, 'pk': pk}
         st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
         self.st, self.me = st, me
         cid = [0]
@@ -361,7 +371,7 @@ class Bot:
                 if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
                     nr = len(st.get('ready', ()))
                     if nr != st.get('nr'): st['nr'], st['nr_t'] = nr, time.time()
-                    if nr >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 20) and time.time() - st.get('start_t', 0) > 15:
+                    if nr >= 3 and len(st['all']) >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 20) and time.time() - st.get('start_t', 0) > 15:
                         st['start_t'] = time.time(); await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
@@ -408,11 +418,32 @@ class Bot:
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
-        evs = p.get('events', []) or []; ecat = st['cat']
+        # each answer is filed under the category whose 'category' event comes before it in the event sequence (seq), whatever update
+        # brings the category's text: an update with the new text and no category event had filed the old category's last answers
+        # under the new one (2026-11-09: Bean under racquet sports, france under shampoo brands); an answer of no known category is
+        # kept out of the answer files
+        evs = p.get('events', []) or []
+        cseqs = [e['seq'] for e in evs if e.get('kind') == 'category' and isinstance(e.get('seq'), int)]
         if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
+            st['prev_cat'], st['prev_from'] = st['cat'], st.get('cat_from')
             st['cat'] = s_['category']['text']; st['used'] = set(); st['tried'] = set(); st['act'] = time.time()
-            if not any(e.get('kind') == 'category' for e in evs): ecat = st['cat']
-        else: ecat = st['cat']
+            if m.get('t') == 'snap': st['cat_from'] = max([e['seq'] for e in evs if isinstance(e.get('seq'), int)] or [0])
+            elif cseqs: st['cat_from'] = max(cseqs)
+            elif (st.get('pending_cs') or -1) > (st['prev_from'] if st['prev_from'] is not None else -1): st['cat_from'] = st['pending_cs']
+            else: st['cat_from'] = None
+            st['pending_cs'] = None
+        else:
+            for S in cseqs:
+                pf = st.get('prev_from')
+                if st.get('cat_from') is None and st['cat'] and (pf is None or S > pf): st['cat_from'] = S
+                elif S > (st.get('cat_from') if st.get('cat_from') is not None else -1): st['pending_cs'] = S
+        def cat_of(q):
+            if not isinstance(q, int): return None
+            cf, pc, pf = st.get('cat_from'), st.get('pending_cs'), st.get('prev_from')
+            if cf is not None and q > cf and not (pc is not None and pc > cf and q > pc): return st['cat']
+            if pf is not None and q > pf and (cf is None or q < cf): return st.get('prev_cat')
+            return None
+        ecat = st['cat']
         for e in evs:
             k = e.get('kind')
             if k in ('pass', 'reject', 'out', 'join', 'leave', 'kick', 'category') and e.get('seq') not in st.setdefault('fseen', set()):
@@ -420,18 +451,17 @@ class Bot:
                 if k == 'join' and e.get('name'): st.setdefault('names', {})[who] = e.get('name')
                 txt = (s_.get('category') or {}).get('text', '') if k == 'category' and isinstance(s_.get('category'), dict) else (e.get('answer') or e.get('text') or '')
                 st.setdefault('feed', []).append([time.strftime('%H:%M:%S'), st.get('names', {}).get(who, '') if who else '', k, txt[:80]]); st['feed'] = st['feed'][-15:]
-            if k == 'category': ecat = st['cat']
             if k == 'join': st['all'].add(e.get('playerId')); st['alive'].add(e.get('playerId'))
             if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
             if k == 'leave': st['all'].discard(e.get('playerId'))
             if k in ('leave', 'kick') and e.get('playerId') == me: st['gone'] = True
-            if k in ('pass', 'reject') and m.get('t') != 'snap' and ecat and e.get('seq') not in st['seen']:
-                st['seen'].add(e.get('seq')); st['act'] = time.time()
+            if k in ('pass', 'reject') and m.get('t') != 'snap' and e.get('seq') not in st['seen'] and cat_of(e.get('seq')):
+                ecat = cat_of(e.get('seq')); st['seen'].add(e.get('seq')); st['act'] = time.time()
                 a = e.get('answer') or e.get('text') or ''; who = e.get('from') if k == 'pass' else e.get('playerId'); (st['used'].add(a.lower()) if ecat == st['cat'] else None)
                 if k == 'pass':
                     self.out.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'category': ecat, 'answer': a,
                                                'tier': e.get('tier'), 'why': e.get('why'), 'ours': who == me,
-                                               'sent': st.get('typed') if who == me else None, 'client': 'light'}, ensure_ascii=False) + '\n'); self.out.flush()
+                                               'sent': st.get('typed') if who == me else None, 'client': 'light', 'filed': 'seq'}, ensure_ascii=False) + '\n'); self.out.flush()
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
     def choose(self, st, me):
@@ -451,8 +481,11 @@ class Bot:
         # and every answer any bot was refused for this category (party_misses.tsv) is skipped (2026-11-09: bots repeated refused answers,
         # and the reversed model list sent its weakest guesses first, e.g. Saba for a country bordering France)
         bank = list(reversed(L[k][1])) if k and sc >= 0.9 else []
-        miss = misses(q)
-        c = [a for a in tests + bank + llm if a.lower() not in st['used'] and a.lower() not in st['tried'] and a.lower() not in miss]
+        # spellings of one answer count once: lower case without spaces, punctuation, or a leading 'the' (Ping pong, Ping-pong, pingpong)
+        gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}; c, seen_ = [], set()
+        for a in tests + bank + llm:
+            n_ = norm(a)
+            if n_ and n_ not in gone and n_ not in seen_: seen_.add(n_); c.append(a)
         return c[0] if c else self.dud(st)
     def dud(self, st):  # one a turn
         if st.get('dud'): return None
@@ -483,6 +516,7 @@ def note_miss(q, a):
     try:
         with open(MISSF, 'a') as f: f.write(f'{k_}\t{a}\n')
     except OSError: pass
+def norm(a): return re.sub(r'[^a-z0-9]', '', re.sub(r'^the\s+', '', (a or '').lower().strip()))
 def ours():  # player ids of every seat of ours, from the running jobs' status files, read at most every 15 s
     if time.time() - OURS['t'] > 15:
         ids = set()
