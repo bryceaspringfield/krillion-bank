@@ -496,7 +496,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = len(st['alive'] - {me}) == 1 and random.random() < 0.6
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (0.6 if len(st['alive'] - {me}) == 1 else LOSE_SHARE)
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -605,6 +605,7 @@ class Bot:
         if wrong: return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         return None
 
+LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
 
