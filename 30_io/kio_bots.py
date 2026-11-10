@@ -562,7 +562,7 @@ class Bot:
         if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
             st['prev_cat'], st['prev_from'] = st['cat'], st.get('cat_from')
             st['cat'] = s_['category']['text']; st['used'] = set(); st['tried'] = set(); st['act'] = time.time()
-            st['cat_t'] = time.time(); st['cat_wait'] = min(2.3, max(1.2, random.gauss(1.65, 0.2)))  # a new prompt is read about 1.65 s before typing (2026-11-09)
+            st['cat_t'] = time.time(); st['cat_wait'] = min(4.4, max(3.0, random.gauss(3.65, 0.3)))  # a new prompt is read about 3.65 s before typing (2026-11-09; 1.65 s before 23:05 ET)
             if m.get('t') == 'snap': st['cat_from'] = max([e['seq'] for e in evs if isinstance(e.get('seq'), int)] or [0])
             elif cseqs: st['cat_from'] = max(cseqs)
             elif (st.get('pending_cs') or -1) > (st['prev_from'] if st['prev_from'] is not None else -1): st['cat_from'] = st['pending_cs']
