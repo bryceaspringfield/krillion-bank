@@ -334,13 +334,14 @@ class Bot:
             # a name the room refuses ('Please choose a different name') is tried again in the same room with a random digit appended
             if 'different name' in str(err).lower():
                 log(self.name, self.code, 'name refused', 'as', self.jname); self.jname += str(random.randint(0, 9)); self.rename = True; touch(self.code); return
-            # the slot goes back: a full room is no join the network cap counts against the next bot. A full room is skipped 2 minutes:
+            # the slot goes back: a full room is no join the network cap counts against the next bot. A full room is skipped 30 s (2 minutes before 2026-11-10; bots are plentiful, and a full refusal
+            # costs no join slot):
             # most refusals come from running rounds, whose listed count leaves out eliminated players' seats, and a round ends within
             # minutes, its room then open between games (2026-11-09 21:15 ET: 986 of 1,175 rooms with 2+ players in a round)
             if 'full' in str(err).lower():
                 x_ = next((x for x in RL.get('rooms') or [] if x['code'] == self.code), None)
                 if x_: FULLPH[self.code] = x_.get('phase')
-                mark_full(self.code, 120); unclaim(self.code, self.who); log(self.name, self.code, 'join refused', err, 'as', self.jname)
+                mark_full(self.code, 30); unclaim(self.code, self.who); log(self.name, self.code, 'join refused', err, 'as', self.jname)
                 GATE['last'] = last0; self.code = None; await asyncio.sleep(1); return
             # this guest still sits in another room, which keeps it until an idle kick: the bot takes a fresh guest from the spool
             if 'already in a lobby' in str(err).lower(): self.newguest = True
