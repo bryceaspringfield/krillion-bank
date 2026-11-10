@@ -428,7 +428,11 @@ class Bot:
                 # itself and is waited out up to 3 minutes
                 # a bot never stays where it is the only connected player, in any phase or table (2026-11-09): once the room's first
                 # snapshot shows it alone, it leaves at once (after 5 s in a round) for a room with 2 or more players, skipping this one for 10 minutes as if full
-                if st['phase']:
+                # a bot stays at least 2 s (2 to 3.5) after a game ends before it leaves for any reason of its own (2026-11-09)
+                if st['phase'] == 'round': st['over_mark'] = False
+                elif st.get('prev_phase') == 'round' and not st.get('over_mark'): st['over_mark'] = True; st['over_t'] = time.time(); st['over_wait'] = random.uniform(2, 3.5)
+                hold = time.time() - st.get('over_t', 0) < st.get('over_wait', 0)
+                if st['phase'] and not hold:
                     if st.get('conn', set()) - {me}: st.pop('alone_t', None)
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
@@ -446,7 +450,7 @@ class Bot:
                 st['prev_phase'], st['prev_game'] = st['phase'], st['game']
                 # a stopping process (SIGTERM, e.g., a rollout of new code) lets each bot still alive in a round play the game out, and the
                 # rest leave at once (2026-11-09 21:25 ET: the rollout closed secret's socket mid-round in CHBW, and the room kicked it for idling)
-                if DRAIN['on'] and not (st['phase'] == 'round' and me in st['alive']):
+                if DRAIN['on'] and not hold and not (st['phase'] == 'round' and me in st['alive']):
                     log(self.name, self.code, 'process stopping; seat left'); unclaim(self.code, self.who); self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
                     now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
@@ -460,7 +464,7 @@ class Bot:
                     if host and nr >= 3 and len(ids) >= 3 and (now - st['join_t'] > 15 or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
-                    elif (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
+                    elif not hold and (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
                         log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else:
