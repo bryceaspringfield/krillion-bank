@@ -383,11 +383,11 @@ class Bot:
                 # starts if the bot hosts it; otherwise (fewer than 3 players, or another player hosts) the bot leaves for a room with more
                 # people, skipping this one for 10 minutes as if full; a full table starts at once; a matchmaking table (queue) starts
                 # itself and is waited out up to 3 minutes
-                # a bot never stays where it is the only connected player, in any phase or table (2026-11-09): alone for 10 s (time for
-                # the room's first snapshot), it leaves for a room with 2 or more players, skipping this one for 10 minutes as if full
+                # a bot never stays where it is the only connected player, in any phase or table (2026-11-09): once the room's first
+                # snapshot shows it alone, it leaves at once (after 5 s in a round) for a room with 2 or more players, skipping this one for 10 minutes as if full
                 if st['phase']:
                     if st.get('conn', set()) - {me}: st.pop('alone_t', None)
-                    elif time.time() - st.setdefault('alone_t', time.time()) > 10:
+                    elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
@@ -395,8 +395,8 @@ class Bot:
                     if 'join_t' not in st or ids - st.get('seen_ids', frozenset()): st['join_t'] = now
                     st['seen_ids'] = ids | st.get('seen_ids', frozenset())
                     host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
-                    # a lobby of 1 or 2 connected players (the bot counted) is left 15 s after the last join, a larger one after 60 s (2026-11-09)
-                    quiet = now - st['join_t'] > (15 if len(st.get('conn', ids)) <= 2 else 60)
+                    # a lobby of 1 or 2 connected players (the bot counted) is left 5 s after the last join, a larger one after 60 s (2026-11-09)
+                    quiet = now - st['join_t'] > (5 if len(st.get('conn', ids)) <= 2 else 60)
                     if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
