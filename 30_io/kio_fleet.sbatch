@@ -15,12 +15,16 @@
 cd /home/baspring/projects/independent/krillion/30_io
 export HOURS=${HOURS:-2.85} SPOOL=/home/baspring/projects/independent/krillion/30_io/guest_spool; W=${TMPDIR:-/tmp}/kio_$SLURM_JOB_ID; mkdir -p -m 700 $SPOOL $W
 P=$((41000 + RANDOM % 900)); TSD=$HOME/.claude/skills/efficiency/tailscale
+# the proxies run in sessions of their own: the pool stops a group by signalling its process group, which killed wireproxy, ncat, or
+# tailscaled at once, and the bots draining their games lost every socket and could not leave their seats (2026-11-09 22:09 ET: design
+# in UUGF, 'Failed to connect ... over proxy 127.0.0.1', kicked for idling); the watchdog below stops them once this shell ends
+export TS_SETSID=1
 case "$EGRESS" in
   direct) PROXY= ;;
   wg:*) printf 'WGConfig = %s\n\n[Socks5]\nBindAddress = 127.0.0.1:%s\n' "${EGRESS#wg:}" $P > $W/wg.conf
-        $HOME/opt/warp/wireproxy -c $W/wg.conf > $W/wg.log 2>&1 & sleep 4; PROXY=socks5h://127.0.0.1:$P ;;
+        setsid $HOME/opt/warp/wireproxy -c $W/wg.conf > $W/wg.log 2>&1 & sleep 4; PROXY=socks5h://127.0.0.1:$P ;;
   # ts_up.sh sets its own P (tailscaled's SOCKS port), so the bridge's port is chosen after it
-  tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & sleep 2; PROXY=socks5h://127.0.0.1:$Q ;;
+  tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; setsid ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & sleep 2; PROXY=socks5h://127.0.0.1:$Q ;;
   # the exit route can take over a minute when a pool starts many tailscaled at once (2026-11-09: two Pixel groups got the node's own
   # address 5 s after set --exit-node), so the address is asked up to 12 times, 5 s apart, until it is the exit node's
   exit:*) source $TSD/ts_up.sh; PROXY=socks5h://$TS_SOCKS
@@ -30,6 +34,7 @@ case "$EGRESS" in
   gw:*) PROXY=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/*); [ -z "$PROXY" ] && { echo "gateway egress ${EGRESS#gw:} not listed or down"; exit 0; } ;;
   *) echo "unknown EGRESS $EGRESS"; exit 1 ;;
 esac
+PX="$(jobs -p) ${TS_PID:-}"; setsid bash -c "while kill -0 $$ 2>/dev/null; do sleep 2; done; kill $PX 2>/dev/null" </dev/null >/dev/null 2>&1 &
 ADDR=$(curl -s --max-time 20 ${PROXY:+--proxy $PROXY} https://checkip.amazonaws.com); echo "$(date '+%F %T') egress $EGRESS proxy $(echo ${PROXY:-none} | sed "s|//[^@]*@|//|") address $ADDR"
 # a phone egress (REQUIRE=18.29.) runs only while the phone is on MIT SECURE, never over its cellular data; a job finding another address stops and submits no successor
 # a direct job on a node with another address resubmits itself pinned to every healthy node of the REQUIRE address in egress_map.csv (PIN, kept
