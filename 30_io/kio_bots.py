@@ -283,7 +283,7 @@ class Bot:
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
             # a room refused as full in a round opens again when the list shows it between games (lobby or over), its eliminated players'
             # seats then free, whatever is left of the 2-minute skip (2026-11-09: 464 rooms in a round listed open held no bot)
-            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= MIN_PLAYERS
+            rs = [x for x in rs if x['maxPlayers'] >= MIN_SEATS and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= MIN_PLAYERS
                   and (now - FULL.get(x['code'], 0) > 600 or (FULLPH.get(x['code']) == 'round' and x.get('phase') in ('lobby', 'over')))]
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
@@ -767,6 +767,7 @@ ATTEMPT_WRONG = 0.2
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
+MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
