@@ -80,7 +80,7 @@ g3701	b	gw:nat_orcd-dtn001	60	3701	0.8	0
 g701	a	wg:/home/baspring/.config/proton_wg/saas6.conf	30	701	0.8	0	
 g601	b	wg:/home/baspring/.config/proton_wg/saas8.conf	60	601	0.8	0	
 g4901	a	wg:/home/baspring/.config/warp/a6/wgcf-profile.conf	30	4901	0.8	0	
-g4801	b	wg:/home/baspring/.config/proton_wg/saas7.conf	30	4801	0.8	0	
+g4801	b	gw:oci1	30	4801	0.8	0	
 g6901	a	gw:warp1	60	6901	0.8	0	
 g9801	b	gw:laptop_proton1	60	9801	0.8	0	
 g21001	b	gw:gcp-us-east1	30	21001	0.8	0	

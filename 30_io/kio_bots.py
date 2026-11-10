@@ -222,10 +222,21 @@ class Bot:
                 if ho and ho.get('code') and ho.get('pk') and ho.get('pid'):  # the seat the previous process held, taken back with no join
                     try:
                         self.code, self.pk, self.jname = ho['code'], (ho['code'], ho['pk']), ho.get('jname') or pick_name(self.name)
-                        claim(self.code, self.who); touch(self.code); tok = await asyncio.wait_for(self.token(), 15)
+                        claim(self.code, self.who); touch(self.code); tok = None
+                        # the guest token is asked up to 3 times: one 15 s try failed for all 31 bots of a group whose proxy was flapping
+                        # (2026-11-10 01:14 ET, g9701), and each seat sat idle until the room kicked it (time in RQTY)
+                        for i in range(3):
+                            try: tok = await asyncio.wait_for(self.token(), 20); break
+                            except Exception: await asyncio.sleep(3)
+                        if not tok: raise RuntimeError('no guest token')
                         log(self.name, self.code, 'seat taken back after the code update')
                         await self.play({'playerId': ho['pid'], 'playerKey': ho['pk']}, tok)
-                    except Exception as e: log(self.name, 'seat take-back failed', str(e)[:80])
+                    except Exception as e:
+                        log(self.name, 'seat take-back failed', repr(e)[:80])
+                        # a seat the bot cannot play is given up, never left to idle
+                        try: await asyncio.wait_for(leave_seat(s, ho['code'], ho['pk'], None), 10)
+                        except Exception: pass
+                        unclaim(ho['code'], self.who); self.code = None; self.pk = None
                 while time.time() < END and time.time() - t_guest < 11.5 * 3600 and not getattr(self, 'newguest', False):
                     try: await self.room_once()
                     except Exception as e:
