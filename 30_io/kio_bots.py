@@ -22,16 +22,11 @@ TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 
 LLMF = H + '30_io/llm_answers.json'; CL = H + '30_io/claims/'; os.makedirs(CL, exist_ok=True)
 L, M = answer_lists()
 OM = others_misses()  # wrong answers other players sent, by category key
-TESTED = {}
 # our own refused answers go to party_tested_<FIRST>.jsonl, read only to skip tests already tried; the answer files keep accepted answers only
 TF = open(H + f'30_io/party_tested_{FIRST}.jsonl', 'a')
 AF = open(H + f'30_io/party_abbrev_{FIRST}.jsonl', 'a')  # shorter forms other players typed for accepted answers (2026-11-09)
 CF = open(H + f'30_io/party_chat_{FIRST}.jsonl', 'a')  # other players' chat messages, kept for review by hand (2026-11-09)
-for f in glob.glob(H + '30_io/party_answers_*.jsonl') + glob.glob(H + '30_io/party_tested_*.jsonl'):
-    for l in open(f, errors='replace'):
-        try: v = json.loads(l)
-        except ValueError: continue
-        if v.get('ours') and v.get('category'): TESTED.setdefault(key(v['category']), set()).add((v.get('sent') or v.get('answer') or '').lower())
+# (TESTED, read from every answer file at start, fed nothing and took 67 s of each start; removed 2026-11-10)
 UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36'
 HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party', 'user-agent': UA}
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
@@ -216,11 +211,21 @@ class Bot:
         return r.json().get('token') if r.status_code == 200 else None
     async def run(self):
         while time.time() < END:
-            g, t_guest, gf = await guest()
+            ho = HANDOFF.pop(self.n, None)
+            if ho and os.path.exists(ho['gf']): g, t_guest, gf = ho['g'], ho['t_guest'], ho['gf']
+            else: ho = None; g, t_guest, gf = await guest()
+            self.g, self.t_guest, self.gf = g, t_guest, gf
             # HTTP/1.1: the room WebSocket over HTTP/2 broke with curl error 16
             async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
                 self.s = s
                 for k, v in g.items(): s.cookies.set(k, v, domain='krillion.io')
+                if ho and ho.get('code') and ho.get('pk') and ho.get('pid'):  # the seat the previous process held, taken back with no join
+                    try:
+                        self.code, self.pk, self.jname = ho['code'], (ho['code'], ho['pk']), ho.get('jname') or pick_name(self.name)
+                        claim(self.code, self.who); touch(self.code); tok = await asyncio.wait_for(self.token(), 15)
+                        log(self.name, self.code, 'seat taken back after the code update')
+                        await self.play({'playerId': ho['pid'], 'playerKey': ho['pk']}, tok)
+                    except Exception as e: log(self.name, 'seat take-back failed', str(e)[:80])
                 while time.time() < END and time.time() - t_guest < 11.5 * 3600 and not getattr(self, 'newguest', False):
                     try: await self.room_once()
                     except Exception as e:
@@ -552,7 +557,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (0.6 if len(st['alive'] - {me}) == 1 else LOSE_SHARE)
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE); st['wf'] = (1 if random.random() < 0.8 else 2) if random.random() < WRONG_FIRST else 0; st['wf_sent'] = 0
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -628,6 +633,7 @@ class Bot:
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
     async def chat(self, act, st, text, lo, hi):  # the room's chat box (the page sends {type: chat, text})
+        if not CHAT_ON: return
         try:
             await asyncio.sleep(random.uniform(lo, hi))
             if self.st is st and not st.get('gone') and not st.get('leaving'): await act({'type': 'chat', 'text': text}); log(self.name, self.code, 'chat', text)
@@ -672,18 +678,24 @@ class Bot:
         # room', each after a bot sent one refused or junk word and then nothing): it keeps answering until the turn ends.
         # Its known answers go out by tier at random (2026-11-09): plankton or schooler usually (0.75), rare or too clever uncommonly (0.20),
         # deep cut or krillion rarely (0.05), each group's share spread over the groups with answers left. With one other player left, a
-        # turn is played straight 2 times in 5 and with refused answers someone has sent for this category 3 times in 5, drawn at the
-        # turn's start
+        # turn is lost at LOSE_DUEL (3 times in 5), sending refused answers someone has sent for this category, drawn at the turn's start
         q = st['cat']
         k, sc = M.best(q, 0.75)
         gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}
         fresh = lambda xs: [x for x in xs if norm(x) and norm(x) not in gone]
         # a lost turn sends wrong answers other players sent for this category, the more rooms one came from the likelier; with none
         # recorded the turn is played straight (2026-11-09: a random noun or name, e.g. Mohamed for an Olympic host country, read as a bot)
-        wrong = [x for x in seen_wrong(q, k if sc >= 0.9 else None) if norm(x[0]) not in gone]
+        # the wrong answers are filtered by this round's answers only: filtered by misses(q) as well, every wrong answer one bot sent was
+        # never sent again by any bot, the pools emptied, and lost turns went straight (our bots: a refused word before scoring in 0.2% of
+        # turns, other players 3.5%, 2026-11-10)
+        here = {norm(x) for x in st['used'] | st['tried']}
+        wrong = [x for x in seen_wrong(q, k if sc >= 0.9 else None) if norm(x[0]) and norm(x[0]) not in here]
         if st.get('lose_turn') and wrong:
             if time.time() - st['last'] < 2.5: return None
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
+        if st.get('wf', 0) > st.get('wf_sent', 0) and wrong:  # a won turn opening on another player's wrong answer (WRONG_FIRST)
+            if st.get('wf_sent') and time.time() - st['last'] < 2.5: return None
+            st['wf_sent'] = st.get('wf_sent', 0) + 1; return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         if k and sc >= 0.9:
             ans = L[k][1]; tiers = L[k][2] if len(L[k]) > 2 else [0] * len(ans)
             groups = {g: [a for a, t in zip(ans, tiers) if t in TG[g] and norm(a) and norm(a) not in gone] for g in TG}
@@ -710,6 +722,7 @@ def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon
     # no symbols or dashes either (2026-11-09): apostrophes, periods, and an & inside a word drop (mcdonald's to mcdonalds, at&t to att; tom & jerry to tom and jerry), any other mark is a space (spider-man to spider man)
     a = re.sub(r"['.]", '', a); a = re.sub(r'[^a-z0-9 ]+', ' ', a)
     return re.sub(r' +', ' ', a).strip()
+CHAT_ON = False  # the bots send no chat message, greetings and gg included (2026-11-10); other players' messages are still recorded
 GREET_SHARE, GREETS = 0.154, ['hi', 'hi guys', 'sup', 'hey', 'hello', 'hii', 'Hii', 'Hello']  # 61.6% cut by 75% (2026-11-09)
 GG_SHARE, GGS = 0.389, ['ggs', 'gg', 'good game']
 ABBR_SHARE, ABBR_MIN = 0.5, 3  # a known answer goes out as a short form half the time, a form typed in 3 or more rooms and players
@@ -730,6 +743,10 @@ def abbrevs():  # {norm(answer): {short form: rooms and players typing it}} from
         ABR['d'] = {k: m for k, m in ABR['d'].items() if m}
     return ABR['d']
 BIG = 6  # a room of this many connected players is kept through a quiet lobby
+# a turn the bot wins opens on 1 (4 in 5) or 2 wrong answers other players sent for the category at this rate: other players sent a refused
+# word before their accepted answer in 3.5% of 2,879,169 scoring turns, our bots in 0.2% of 334,122 (party_answers_*.jsonl, 2026-11-10)
+WRONG_FIRST = 0.035
+LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
@@ -819,14 +836,15 @@ async def leave_ended():
             await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
     return len(seats)
 SRC = [os.path.abspath(__file__), H + '30_io/io_common.py']
+HOD = H + '30_io/handoff/'; HANDOFF = {}  # bot number -> its guest and seat from the process this one replaced in place
 NETERR = collections.deque(maxlen=400); JOINOK = {'t': time.time()}
 async def net_watch():
-    # a process whose proxy has died (every request failing at the proxy for 3 minutes with no join taken) exits, and the pool starts
+    # a process whose proxy has died (15 proxy errors in 3 minutes with no join taken; groups with a dead proxy reached about 30, and 40 let 12 run on, 2026-11-10) exits, and the pool starts
     # the group again with a fresh proxy (2026-11-09 23:44 ET: 12 groups failing every request, their bots seating no one)
     while True:
         await asyncio.sleep(30)
         recent = [t for t in NETERR if time.time() - t < 180]
-        if len(recent) >= 40 and time.time() - JOINOK['t'] > 180 and not DRAIN['on']:
+        if len(recent) >= 15 and time.time() - JOINOK['t'] > 180 and not DRAIN['on']:
             log('proxy failing:', len(recent), 'errors in 3 minutes and no join; the process ends for a fresh proxy')
             await leave_all(); os._exit(3)
 async def code_watch():
@@ -844,10 +862,17 @@ async def code_watch():
             for f in SRC: compile(open(f).read(), f, 'exec')
         except SyntaxError as e:
             log('new code does not compile; kept the running code', str(e)[:100]); t0 = {f: os.path.getmtime(f) for f in SRC}; continue
-        log('new code in', ', '.join(os.path.basename(f) for f in new), '; bots finish their games, then the process restarts in place')
-        DRAIN['on'] = True; t1 = time.time()
-        while time.time() - t1 < 1200 and any(getattr(b, 'seat', None) for b in BOTS): await asyncio.sleep(2)
-        await leave_all()
+        # the bots keep their seats: their guests, rooms, seat keys, and names go to a handoff file, the process restarts in place, and
+        # each bot reconnects to its seat as a page reload does, mid-game included (2026-11-10: finishing every game first had cut the
+        # seated bots from 938 to 277 for half an hour at each update)
+        t1 = time.time(); ho = []
+        for b in BOTS:
+            if not getattr(b, 'g', None): continue
+            st_ = getattr(b, 'seat', None) or {}
+            ho.append({'n': b.n, 'g': b.g, 't_guest': b.t_guest, 'gf': b.gf, 'code': st_.get('code'), 'pk': st_.get('pk'), 'pid': st_.get('pid'), 'jname': st_.get('name')})
+        os.makedirs(HOD, exist_ok=True)
+        with open(HOD + JOB + '.json', 'w') as f_: json.dump({'t': time.time(), 'bots': ho}, f_)
+        log('new code in', ', '.join(os.path.basename(f) for f in new), '; handing', sum(1 for h in ho if h['code']), 'seats and', len(ho), 'guests to the new code')
         for b in BOTS:
             try: b.out.flush()
             except Exception: pass
@@ -895,14 +920,20 @@ def take_back_own():
     # id) go back to SPOOL, and the rooms it sat in go to the rejoin queue, since every restart had spent a fresh guest a bot (2026-11-09
     # 19:00-20:00 ET: 4,063 guests taken, SPOOL empty) and left its games
     n = r = 0
+    try:
+        d = json.load(open(HOD + JOB + '.json')); os.remove(HOD + JOB + '.json')
+        if time.time() - d['t'] < 300: HANDOFF.update({h['n']: h for h in d['bots']})
+    except (OSError, ValueError, KeyError): pass
+    kept = {h['gf'] for h in HANDOFF.values()}; seats = {h['code'] for h in HANDOFF.values() if h.get('code')}
     for f in glob.glob(SPOOL + '/guest_*.json.taken.' + JOB):
+        if f in kept: continue
         try:
             if time.time() - os.path.getmtime(f) > 11 * 3600: os.remove(f)
             else: os.rename(f, f.split('.taken.')[0]); n += 1
         except OSError: pass
     try:
         for b in json.load(open(STATUS + JOB + '.json')).get('bots', []):
-            if b.get('code'):
+            if b.get('code') and b['code'] not in seats:
                 try: open(RJ + b['code'], 'w').close(); r += 1
                 except OSError: pass
     except (OSError, ValueError): pass
