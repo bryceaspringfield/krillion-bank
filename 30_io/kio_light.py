@@ -607,10 +607,13 @@ class Bot:
         return None
 
 FOLD = str.maketrans({'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ł': 'l', 'ı': 'i', '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-'})
-def plain(a):  # lowercase ASCII letters as a US keyboard types them: Pokémon to pokemon, Ærø to aero
+def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon, Ærø to aero
     import unicodedata
     a = unicodedata.normalize('NFKD', a.lower().translate(FOLD))
-    return ''.join(c for c in a if not unicodedata.combining(c))
+    a = ''.join(c for c in a if not unicodedata.combining(c)).replace('&', ' and ').replace('+', ' plus ')
+    # no symbols or dashes either (2026-11-09): apostrophes and periods drop (mcdonald's to mcdonalds, dr. to dr), any other mark is a space (spider-man to spider man)
+    a = re.sub(r"['.]", '', a); a = re.sub(r'[^a-z0-9 ]+', ' ', a)
+    return re.sub(r' +', ' ', a).strip()
 LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
