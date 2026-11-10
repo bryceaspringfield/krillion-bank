@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH -J krill_scale
-#SBATCH -c 1 --mem=1G -t 00:30:00
+#SBATCH -c 1 --mem=1G -t 00:05:00
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kio_scale.log --open-mode=append
 # Every 5 minutes: fleet jobs on gateway egresses no fleet job uses, and a minter while the guest spool is empty (kio_scale.py).
 cd /home/baspring/projects/independent/krillion/30_io
