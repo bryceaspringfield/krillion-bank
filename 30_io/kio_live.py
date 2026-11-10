@@ -68,6 +68,10 @@ def lister(delay):
         try:
             rs = rooms()
             if rs is not None:
+                # the whole read goes to a shared file the bots read in place of their own walks (kio_bots.py rooms)
+                RF = H + '30_io/.cache/rooms.json'
+                with open(RF + f'.{threading.get_ident()}', 'w') as fh: json.dump({'t': t0, 'rooms': rs}, fh, separators=(',', ':'))
+                os.replace(RF + f'.{threading.get_ident()}', RF)
                 for x in rs:
                     if x['code'] not in SEEN or SEEN[x['code']][0] < t0: SEEN[x['code']] = (t0, x)
                 for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 20]: SEEN.pop(c, None)

@@ -147,7 +147,7 @@ def read_full():
     except OSError: pass
 # the room list, read once every 20 s a job and shared by its bots
 RL = {'t': 0.0, 'rooms': [], 'lock': None}
-async def rooms_cached(s, age=20):
+async def rooms_cached(s, age=8):  # 8 s since 2026-11-10: at 20 s, 186 of 848 joins in 5 minutes named a room that had ended
     if RL['lock'] is None: RL['lock'] = asyncio.Lock()
     async with RL['lock']:
         if time.time() - RL['t'] > age: RL['rooms'], RL['whole'] = await rooms(s); RL['t'] = time.time(); read_full()
@@ -162,6 +162,12 @@ def rooms_now(s, age=20):
 async def rooms(s):
     # every page to the list's end (50 rooms a page): a 30-page cap read 1,500 of about 2,000 rooms, and bots left the rest as ended
     # (2026-11-09 14:46-15:01 ET: 1,364 exits); the second value says whether the whole list was read
+    # the live page's job reads the whole list every 4 s on 2 readers and writes it to 30_io/.cache/rooms.json; a copy under 10 s old
+    # stands for this process's own walk (118 processes walking 25 pages each every 8 s is about 370 requests a second, 2026-11-10)
+    try:
+        d = json.load(open(H + '30_io/.cache/rooms.json'))
+        if time.time() - d['t'] < 10: return d['rooms'], True
+    except (OSError, ValueError, KeyError): pass
     out, cur = [], None
     for _ in range(400):
         r = await s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
@@ -277,7 +283,7 @@ class Bot:
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
             # a room refused as full in a round opens again when the list shows it between games (lobby or over), its eliminated players'
             # seats then free, whatever is left of the 2-minute skip (2026-11-09: 464 rooms in a round listed open held no bot)
-            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= 2
+            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= MIN_PLAYERS
                   and (now - FULL.get(x['code'], 0) > 600 or (FULLPH.get(x['code']) == 'round' and x.get('phase') in ('lobby', 'over')))]
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
@@ -497,7 +503,7 @@ class Bot:
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                     # a lobby of 6 or more players is kept whatever its quiet time, since a large game is the most worth watching (2026-11-09)
-                    elif not hold and len(st.get('conn', ids)) < BIG and ((quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180):
+                    elif LEAVE_LOBBY and not hold and len(st.get('conn', ids)) < BIG and ((quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180):
                         log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else:
@@ -757,6 +763,9 @@ BIG = 6  # a room of this many connected players is kept through a quiet lobby
 # a turn the bot wins opens on 1 (4 in 5) or 2 wrong answers other players sent for the category at this rate: other players sent a refused
 # word before their accepted answer in 3.5% of 2,879,169 scoring turns, our bots in 0.2% of 334,122 (party_answers_*.jsonl, 2026-11-10)
 WRONG_FIRST = 0.035
+# coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
+# however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
+MIN_PLAYERS, LEAVE_LOBBY = 1, False
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
