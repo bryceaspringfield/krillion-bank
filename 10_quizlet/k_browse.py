@@ -192,6 +192,38 @@ for r in rows:
         keep.append(x)
     r['a'] = keep
 print('validator dropped', nbadv, 'answers')
+# one spelling an answer (2026-11-10): answers equal once accents, case, punctuation, and spaces are dropped ("Sao Tome And Principe",
+# "São Tomé and Príncipe") merge into one, at the best tier any spelling earned, spelled the same on every card: the spelling with the
+# most accented letters, then the most punctuation, then the fewest capitalized small words (and, of, the), then the most frequent
+import unicodedata, collections
+fold = lambda t: re.sub(r'[^a-z0-9]', '', unicodedata.normalize('NFKD', t).encode('ascii', 'ignore').decode().casefold())
+SMALL = {'and', 'of', 'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'de', 'la', 'le', 'du', 'des', 'y', 'e'}
+seen_sp = collections.defaultdict(collections.Counter)
+for r in rows:
+    for x in r['a'] + r.get('io', []): seen_sp[fold(x[1])][x[1].strip()] += 1
+    for x in r['test']: seen_sp[fold(x[0])][x[0].strip()] += 1
+def sp_score(s, n):
+    w = s.split()
+    return (s[:1].isupper() or not s[:1].isalpha(), sum(1 for c in s if ord(c) > 127 and c.isalpha()), sum(1 for c in s if not c.isalnum() and c != ' '),
+            -sum(1 for x in w[1:] if x.lower() in SMALL and x[:1].isupper()), n, -len(s))
+CANON = {k_: max(c_.items(), key=lambda kv: sp_score(*kv))[0] for k_, c_ in seen_sp.items() if k_}
+nmerge = 0
+def merge(lst, ti, ai):  # ti, ai: the entry's tier and answer positions; a merged entry keeps io only when every spelling had it
+    global nmerge
+    out = {}
+    for x in lst:
+        k_ = fold(x[ai]) or x[ai].lower(); x = list(x); x[ai] = CANON.get(k_, x[ai])
+        if k_ not in out: out[k_] = x; continue
+        nmerge += 1; y = out[k_]
+        rk = lambda v: TI.get(v, 6) if isinstance(v, str) else v
+        if rk(x[ti]) != 6 and (rk(y[ti]) == 6 or rk(x[ti]) > rk(y[ti])): y[ti] = x[ti]
+        if len(y) > 2 and ai == 1 and (len(x) <= 2 or x[2] != 'io'): del y[2:]
+    return list(out.values())
+for r in rows:
+    r['a'] = merge(r['a'], 0, 1)
+    if 'io' in r: r['io'] = merge(r['io'], 0, 1)
+    r['test'] = merge(r['test'], 1, 0)
+print('spellings merged', nmerge)
 # standard categories: the game's own (playdaily.org's slugs and multiplayer's labels) mapped to 16; a prompt with none (krillion.io's
 # sheets and Puffer Party, a new multiplayer wording) takes the category of its closest playdaily.org prompt, else General knowledge
 STD = {'Animals & nature': 'animals, nature, plants-fungi, earth, ANIMALS',
