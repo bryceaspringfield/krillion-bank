@@ -232,6 +232,7 @@ class Bot:
         self.code = d['code']; claim(self.code, self.who); log(self.name, 'rated', size, 'seat', self.code)
         await self.play(d, tok)
     async def room_once(self):
+        if DRAIN['on']: await asyncio.sleep(5); return  # a stopping process takes no new room
         if self.rated and not self.code: return await self.rated_once()
         # the bot waits for its job's join slot before it claims a room: a claim taken first sat through the job's queue (30 bots, 20 to 90 s
         # apart, 120 s pauses), up to half an hour, with no bot seated in the room (2026-11-09 15:25 ET: 542 bots seated of about 1,800);
@@ -320,6 +321,7 @@ class Bot:
         cid = [0]
         async def act(a):
             cid[0] += 1; await ws.send_str(json.dumps({'t': 'act', 'cid': f'{int(time.time() * 1000):x}-{cid[0]}', 'action': a}))
+        self.act = act
         async def pinger():
             while True:
                 await asyncio.sleep(15); await ws.send_str('{"t":"ping"}'); touch(self.code)
@@ -402,6 +404,10 @@ class Bot:
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
+                # a stopping process (SIGTERM, e.g., a rollout of new code) lets each bot still alive in a round play the game out, and the
+                # rest leave at once (2026-11-09 21:25 ET: the rollout closed secret's socket mid-round in CHBW, and the room kicked it for idling)
+                if DRAIN['on'] and not (st['phase'] == 'round' and me in st['alive']):
+                    log(self.name, self.code, 'process stopping; seat left'); unclaim(self.code, self.who); self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
                     now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
                     if 'join_t' not in st or ids - st.get('seen_ids', frozenset()): st['join_t'] = now
@@ -427,7 +433,7 @@ class Bot:
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'ready', len(st.get('ready', ())), 'connected', len(st.get('conn', ())), 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
-            self.seat = None; pt.cancel(); rt.cancel()
+            self.seat = None; self.act = None; pt.cancel(); rt.cancel()
             leaving = (self.code != code0 or getattr(self, 'newguest', False)) and time.time() < END
             # the page leaves over the room's open socket first, and posts only without one; a post with no guest token left the seat in
             # place, and the room kicked it for idling (2026-11-09 21:06 ET: union left SYGY, its next join answered 'already in a lobby')
@@ -603,6 +609,7 @@ def similar_answers(q, n=6):
     return out
 
 BOTS = []
+DRAIN = {'on': False}
 STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True); os.chmod(STATUS, 0o700)
 async def leave_seat(s, code, pk, tok=None):  # the page's leave without a socket: POST /rooms/<code>/act {type: leave} with the seat's key and guest token
     # returns True when the server accepts it or the seat is already gone, else the answer it gave
@@ -672,6 +679,10 @@ async def leave_all():
         st = getattr(b, 'seat', None); pk = getattr(b, 'pk', None)
         c, k = (st['code'], st['pk']) if st else ((pk[0], pk[1]) if pk and pk[0] else (None, None))
         if not c: return 0
+        a = getattr(b, 'act', None)  # the page's leave goes over the open socket first; the post alone has left seats in place
+        if a:
+            try: await asyncio.wait_for(a({'type': 'leave'}), 3); await asyncio.sleep(0.5)
+            except Exception: pass
         try: tok = await asyncio.wait_for(b.token(), 8)
         except Exception: tok = None
         try: r = await asyncio.wait_for(leave_seat(b.s, c, k, tok), 10)
@@ -720,7 +731,12 @@ async def main():
     asyncio.create_task(status())
     import signal
     def on_term():  # Slurm sends SIGTERM to a cancelled or timed-out job, then SIGKILL 30 s later
-        async def bye(): await leave_all(); os._exit(0)
+        if DRAIN['on']: return  # the pool signals the process group and the shell forwards the same signal: one stop
+        # the pool kills a group 90 s after SIGTERM: bots in a round get 70 s to finish their game (the DRAIN rule in play), then every seat left
+        async def bye():
+            DRAIN['on'] = True; t0 = time.time()
+            while time.time() - t0 < 70 and any(getattr(b, 'seat', None) for b in BOTS): await asyncio.sleep(1)
+            await leave_all(); os._exit(0)
         asyncio.get_running_loop().create_task(bye())
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_term)
     bots, n = [], 0.0
