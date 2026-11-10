@@ -27,7 +27,8 @@ with sync_playwright() as pw:
                 const q = await fetch('/api/party/token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({captchaToken: tok})});
                 window.__kr_done = q.status; }});
               return 'rendered ' + d.siteKey; }""")
-            while time.time() - t0 < 60 and not got:
+            # 35 s: 13,222 of 13,409 guests arrived within 30 s, and a wait to 60 s spent a minute on each failure (2026-11-09: 2 in 5 tries)
+            while time.time() - t0 < 35 and not got:
                 for f in p.frames:
                     if 'challenges.cloudflare.com' in f.url:
                         try: f.locator('input[type=checkbox], label, body').first.click(timeout=1500)
@@ -38,7 +39,7 @@ with sync_playwright() as pw:
             if got:
                 t = f'{SPOOL}/.g{time.time_ns()}'; json.dump(got, open(t, 'w')); os.replace(t, f'{SPOOL}/guest_{time.time_ns()}.json'); made += 1
                 log('guest', made, 'in', round(time.time() - t0, 1), 's')
-            else: log('no verified cookie in 60 s')
+            else: log('no verified cookie in 35 s')
         except Exception as e: log('error', str(e)[:100])
         finally: ctx.close()
     b.close()
