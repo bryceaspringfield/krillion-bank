@@ -450,7 +450,9 @@ class Bot:
                 st['prev_phase'], st['prev_game'] = st['phase'], st['game']
                 # a stopping process (SIGTERM, e.g., a rollout of new code) lets each bot still alive in a round play the game out, and the
                 # rest leave at once (2026-11-09 21:25 ET: the rollout closed secret's socket mid-round in CHBW, and the room kicked it for idling)
-                if DRAIN['on'] and not hold and not (st['phase'] == 'round' and me in st['alive']):
+                # a bot out of the round stays to the game's end too, since it still records every answer (2026-11-09 22:54 ET: surgery left HBJV
+                # mid-game once it was out)
+                if DRAIN['on'] and not hold and st['phase'] not in ('round', 'countdown'):
                     log(self.name, self.code, 'process stopping; seat left'); unclaim(self.code, self.who); self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
                     now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
@@ -556,7 +558,7 @@ class Bot:
                 if who in us: continue
                 CF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'game': st.get('game'), 'phase': st.get('phase'),
                                      'category': st.get('cat'), 'name': st.get('names', {}).get(who) or c.get('name'), 'msg': c,
-                                     'at_join': m.get('t') == 'snap'}, ensure_ascii=False) + '\n'); CF.flush()
+                                     'at_join': m.get('t') == 'snap', 'system': c.get('playerId') is None}, ensure_ascii=False) + '\n'); CF.flush()
         evs = p.get('events', []) or []
         cseqs = [e['seq'] for e in evs if e.get('kind') == 'category' and isinstance(e.get('seq'), int)]
         if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
