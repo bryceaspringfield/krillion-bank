@@ -24,6 +24,7 @@ OM = others_misses()  # wrong answers other players sent, by category key
 TESTED = {}
 # our own refused answers go to party_tested_<FIRST>.jsonl, read only to skip tests already tried; the answer files keep accepted answers only
 TF = open(H + f'30_io/party_tested_{FIRST}.jsonl', 'a')
+CF = open(H + f'30_io/party_chat_{FIRST}.jsonl', 'a')  # other players' chat messages, kept for review by hand (2026-11-09)
 for f in glob.glob(H + '30_io/party_answers_*.jsonl') + glob.glob(H + '30_io/party_tested_*.jsonl'):
     for l in open(f, errors='replace'):
         try: v = json.loads(l)
@@ -515,6 +516,20 @@ class Bot:
         # brings the category's text: an update with the new text and no category event had filed the old category's last answers
         # under the new one (2026-11-09: Bean under racquet sports, france under shampoo brands); an answer of no known category is
         # kept out of the answer files
+        # chat: a snap's room.chat holds the room's recent messages, a patch's chat the new ones (chatAll the whole list); each message
+        # from a player not ours is written once a bot (a room's history at join included; dedupe across bots by room and message)
+        cl = p.get('chatAll') or p.get('chat') or []
+        if isinstance(cl, list) and cl:
+            seen = st.setdefault('chat_seen', set()); us = ours() | {me}
+            for c in cl:
+                if not isinstance(c, dict): continue
+                kc = json.dumps(c, sort_keys=True)
+                if kc in seen: continue
+                seen.add(kc); who = c.get('playerId') or c.get('from') or c.get('id')
+                if who in us: continue
+                CF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': self.code, 'game': st.get('game'), 'phase': st.get('phase'),
+                                     'category': st.get('cat'), 'name': st.get('names', {}).get(who) or c.get('name'), 'msg': c,
+                                     'at_join': m.get('t') == 'snap'}, ensure_ascii=False) + '\n'); CF.flush()
         evs = p.get('events', []) or []
         cseqs = [e['seq'] for e in evs if e.get('kind') == 'category' and isinstance(e.get('seq'), int)]
         if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
