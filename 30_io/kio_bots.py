@@ -643,7 +643,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE)
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE) * wrong_scale(self)
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -780,7 +780,7 @@ class Bot:
             if time.time() - st['last'] < 2.5: return None
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         # outside a duel each answer sent is another player's wrong answer at ATTEMPT_WRONG, the rest correct
-        if wrong and len(st['alive'] - {me}) != 1 and random.random() < ATTEMPT_WRONG:
+        if wrong and len(st['alive'] - {me}) != 1 and random.random() < ATTEMPT_WRONG * wrong_scale(self):
             if time.time() - st['last'] < 2.5: return None
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         if k and sc >= 0.9:
@@ -841,6 +841,10 @@ ALONE_MAX = 10  # seconds alone in a lobby or between games before the bot leave
 STAY_ALONE = True  # a bot stays in a room where it is the only player, in any phase (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
+# a bot playing under one of these display names sends wrong answers at this share of the usual odds, in lost turns and in single
+# answers alike (2026-11-10: carter's wrong answers 70% less common)
+WRONG_SCALE = {'carter': 0.3}
+def wrong_scale(bot): return WRONG_SCALE.get((getattr(bot, 'jname', '') or '').lower(), 1.0)
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
