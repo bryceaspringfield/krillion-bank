@@ -263,7 +263,9 @@ class Bot:
             rj = set()
             try: rj = {e.name for e in os.scandir(RJ) if time.time() - e.stat().st_mtime < 900}
             except OSError: pass
-            rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown', 'over'), -x['players'] / x['maxPlayers'], -x['players']))
+            # larger games first (2026-11-09 23:20 ET): a room fills and then takes no watcher, since a seat is the only way to see it (the
+            # socket and the stream both need a seat's key), so the bots take the rooms with the most players while they still have seats
+            rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown', 'over'), -x['players'], -x['players'] / x['maxPlayers']))
             for x in rs:
                 if claim(x['code'], self.who):
                     self.code = x['code']
@@ -470,7 +472,8 @@ class Bot:
                     if host and nr >= 3 and len(ids) >= 3 and (now - st['join_t'] > 15 or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
-                    elif not hold and (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
+                    # a lobby of 6 or more players is kept whatever its quiet time, since a large game is the most worth watching (2026-11-09)
+                    elif not hold and len(st.get('conn', ids)) < BIG and ((quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180):
                         log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else:
@@ -718,6 +721,7 @@ def abbrevs():  # {norm(answer): {short form: rooms and players typing it}} from
         ABR['d'] = {k: {t: len(v) for t, v in m.items() if len(v) >= ABBR_MIN} for k, m in c.items()}
         ABR['d'] = {k: m for k, m in ABR['d'].items() if m}
     return ABR['d']
+BIG = 6  # a room of this many connected players is kept through a quiet lobby
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
