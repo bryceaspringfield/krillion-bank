@@ -2,10 +2,10 @@ name	pool	egress	K	FIRST	PHI	V6	REQUIRE
 g20801	a	gw:iphone_mit	30	20801	0.8	0	
 g12101	a	wg:/home/baspring/.config/warp/krill/k21//wgcf-profile.conf	30	12101	0.8	1	
 g12001	b	wg:/home/baspring/.config/warp/krill/k20//wgcf-profile.conf	30	12001	0.8	1	
-g20001	a	gw:nat_node2635	30	20001	0.8	0	
+g20001	a	gw:nat_node2602	30	20001	0.8	0	
 g20101	b	gw:oci1	30	20101	0.8	0	
 g20701	a	gw:proton9	30	20701	0.8	0	
-g14201	b	gw:nat_node2631	30	14201	0.8	0	
+g14201	b	gw:laptop_proton2	30	14201	0.8	0	
 g6301	a	gw:pixel_mit	30	6301	0.8	0	
 g13801	b	wg:/home/baspring/.config/warp/krill/k38//wgcf-profile.conf	30	13801	0.8	1	
 g20901	b	gw:proton9	60	20901	0.8	0	
@@ -66,13 +66,13 @@ g4701	b	gw:laptop_proton1	30	4701	0.8	0
 g5101	a	gw:nat_orcd-dtn002	30	5101	0.8	0	
 g4101	b	tsnc:100.66.112.20:2004	30	4101	0.8	0	
 g4301	a	tsnc:100.66.112.20:2008	30	4301	0.8	0	
-g4601	b	exit:100.109.121.32	30	4601	0.8	0	18.29.
+g4601	b	gw:gcp-northamerica-northeast1	30	4601	0.8	0	
 g4501	a	exit:100.66.112.20	30	4501	0.8	0	
 g9701	b	wg:/home/baspring/.config/proton_wg/saas7.conf	60	9701	0.8	0	
 g6401	a	gw:work_mit	30	6401	0.8	0	
 g6601	b	wg:/home/baspring/.config/warp/a2/wgcf-profile.conf	30	6601	0.8	0	
 g4401	a	tsnc:100.66.112.20:3006	30	4401	0.8	0	
-g1901	b	exit:100.109.121.32	60	1901	0.8	0	18.29.
+g1901	b	gw:laptop_proton3	60	1901	0.8	0	
 g7101	a	exit:100.80.160.111	60	7101	0.8	0	
 g7201	b	tsnc:100.66.112.20:2006	60	7201	0.8	0	
 g3801	a	gw:nat_orcd-dtn002	60	3801	0.8	0	
@@ -115,3 +115,4 @@ g23801	b	gw:proton9	30	23801	0.8	0
 g23901	a	gw:gcp-us-west1	30	23901	0.8	0	
 g24001	b	gw:gcp-us-central1	30	24001	0.8	0	
 g24101	a	gw:gcp-us-east1	30	24101	0.8	0	
+g24301	b	gw:pixel_mit	30	24301	0.8	0	
