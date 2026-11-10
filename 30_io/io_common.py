@@ -36,16 +36,26 @@ def answer_lists():
     # a multiplayer answer joins only once accepted in 2 rooms or more for the category: an answer recorded at a category change was
     # filed under the next category (2026-11-09: Bean, France, and cardboard under a racquet-sport category, each once, in one room)
     T = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0}
-    P = {}
+    # a record is also left out when the room's previous category holds the same answer in more rooms (filed at the category change:
+    # 75 such answers held 2+ rooms on 2026-11-09, e.g. france under a shampoo brand, qatar under a gymnastics move)
+    P, R = {}, []
     for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
         for l in open(f, errors='replace'):
             try: v = json.loads(l)
             except ValueError: continue
             if v.get('tier') in T and v.get('category') and v.get('answer'):
-                r = P.setdefault((key(v['category']), v['answer'].lower()), [v['category'], v['answer'], T[v['tier']] + 10, set()])
+                k_ = (key(v['category']), v['answer'].lower()); R.append((v.get('room'), v.get('ts', ''), k_))
+                r = P.setdefault(k_, [v['category'], v['answer'], T[v['tier']] + 10, set()])
                 r[3].add(v.get('room'))
-    for q, a, t, rooms in P.values():
-        if len(rooms) >= 2: add(q, a, t, 'party')
+    n = {k_: len(r[3]) for k_, r in P.items()}; good = {}
+    R.sort(key=lambda x: (str(x[0]), x[1])); room = cur = prev = None
+    for rm, ts, k_ in R:
+        if rm != room: room, cur, prev = rm, None, None
+        if k_[0] != cur: prev, cur = cur, k_[0]
+        if prev and n.get((prev, k_[1]), 0) > n[k_]: continue
+        good.setdefault(k_, set()).add(rm)
+    for k_, rooms in good.items():
+        if len(rooms) >= 2: q, a, t, _ = P[k_]; add(q, a, t, 'party')
     for f in sorted(glob.glob(H + '10_quizlet/bank*.jsonl')):
         for l in open(f):
             r = json.loads(l)
