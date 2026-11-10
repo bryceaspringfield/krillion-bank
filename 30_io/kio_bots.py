@@ -89,7 +89,10 @@ async def guest():
 def claim(code, who):
     f = CL + code
     try:
-        if os.path.exists(f) and time.time() - os.path.getmtime(f) > 1200: os.remove(f)
+        # a claim no bot has touched for 90 s is stale (a seated bot touches its room every 15 s): 20 minutes had let claims of bots
+        # long gone keep rooms from every other job (2026-11-09 23:15 ET: ELMD, 7 of 13 players in its lobby, held 4 minutes by a job
+        # whose joins the site refused as too many from its network)
+        if os.path.exists(f) and time.time() - os.path.getmtime(f) > 90: os.remove(f)
         fd = os.open(f, os.O_CREAT | os.O_EXCL | os.O_WRONLY); os.write(fd, who.encode()); os.close(fd); return True
     except OSError: return False
 def owner(code):
@@ -290,7 +293,8 @@ class Bot:
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
         if not d.get('playerKey'):
             err = d.get('error') or r.status_code
-            if 'too many' in str(err).lower(): touch(self.code); return  # join_result paused the job's joins; keep the claim
+            # join_result paused the job's joins; the room goes back to the other jobs, whose networks the site may still accept
+            if 'too many' in str(err).lower(): unclaim(self.code, self.who); self.code = None; self.pk = None; return
             # an idle kick or a host's removal refuses the old playerKey only: a fresh join takes a new seat in the same room
             if ('kicked' in str(err).lower() or 'removed you' in str(err).lower()) and 'playerKey' in body:
                 self.pk = None; touch(self.code); log(self.name, self.code, 'removed; a fresh seat', 'as', self.jname); return
