@@ -643,7 +643,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE)
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE); st['pre_wrong'] = random.choice((1, 2)) if len(st['alive'] - {me}) != 1 and random.random() < ATTEMPT_WRONG else 0
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -779,9 +779,10 @@ class Bot:
         if st.get('lose_turn') and wrong:
             if time.time() - st['last'] < 2.5: return None
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
-        # outside a duel each answer sent is another player's wrong answer at ATTEMPT_WRONG, the rest correct
-        if wrong and len(st['alive'] - {me}) != 1 and random.random() < ATTEMPT_WRONG:
+        # outside a duel a turn opens, at ATTEMPT_WRONG, on 1 or 2 wrong answers (drawn at the turn's start), then the correct one
+        if wrong and st.get('pre_wrong', 0) > 0 and len(st['alive'] - {me}) != 1:
             if time.time() - st['last'] < 2.5: return None
+            st['pre_wrong'] -= 1
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         if k and sc >= 0.9:
             ans = L[k][1]; tiers = L[k][2] if len(L[k]) > 2 else [0] * len(ans)
@@ -832,7 +833,7 @@ def abbrevs():  # {norm(answer): {short form: rooms and players typing it}} from
 BIG = 6  # a room of this many connected players is kept through a quiet lobby
 # outside a duel (the bot and one other player, LOSE_DUEL) a turn opens on a wrong answer at 23%, then scores, wrong answers being those other
 # players sent for the category (2026-11-10; before, a won turn opened on a wrong answer at 3.5%, other players' measured rate)
-ATTEMPT_WRONG = 0.23  # a turn with 2 or more other players opens on a wrong answer, then scores, at this rate (2026-11-10)
+ATTEMPT_WRONG = 0.23  # a turn with 2 or more other players opens on 1 or 2 wrong answers (even odds), then scores, at this rate (2026-11-10)
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
