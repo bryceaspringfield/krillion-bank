@@ -908,11 +908,22 @@ async def leave_ended():
 SRC = [os.path.abspath(__file__), H + '30_io/io_common.py']
 HOD = H + '30_io/handoff/'; HANDOFF = {}  # bot number -> its guest and seat from the process this one replaced in place
 NETERR = collections.deque(maxlen=400); JOINOK = {'t': time.time()}
+LAG = {'beat': time.time()}
+def stall_dump():
+    # a thread outside the event loop: when the loop has not beaten for 8 s, the main thread's stack is logged once a stall, naming the
+    # blocking call (2026-11-10: 280 stalls over 3 s in 4 minutes after the rejoin scan was cached, the longest 205 s)
+    import sys as _s, traceback as _tb, threading as _th
+    main = _th.main_thread().ident; dumped = 0.0
+    while True:
+        time.sleep(2)
+        if time.time() - LAG['beat'] > 8 and LAG['beat'] > dumped:
+            dumped = LAG['beat']; fr = _s._current_frames().get(main)
+            if fr: log('stall stack', ' <- '.join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}" for f in reversed(_tb.extract_stack(fr)[-6:])))
 async def lag_watch():
     # logs each stall of this process's event loop over 3 s: a stalled loop reads no frame for any of its bots, and seated bots are
     # kicked for idling (2026-11-10: stalls of 50 to 76 s from NFS scans)
     while True:
-        t = time.time(); await asyncio.sleep(5); d = time.time() - t - 5
+        t = time.time(); LAG['beat'] = t; await asyncio.sleep(1); LAG['beat'] = time.time(); d = time.time() - t - 1
         if d > 3: log('event loop stalled', round(d, 1), 's')
 async def net_watch():
     # a process whose proxy has died (15 proxy errors in 3 minutes with no join taken; groups with a dead proxy reached about 30, and 40 let 12 run on, 2026-11-10) exits, and the pool starts
@@ -1030,7 +1041,7 @@ async def main():
             await leave_all(); os._exit(0)
         asyncio.get_running_loop().create_task(bye())
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_term)
-    KEEP.append(asyncio.create_task(code_watch())); KEEP.append(asyncio.create_task(net_watch())); KEEP.append(asyncio.create_task(lag_watch()))  # a task with no reference left can be collected
+    KEEP.append(asyncio.create_task(code_watch())); KEEP.append(asyncio.create_task(net_watch())); KEEP.append(asyncio.create_task(lag_watch())); __import__('threading').Thread(target=stall_dump, daemon=True).start()  # a task with no reference left can be collected
     bots, n = [], (float(K) if os.environ.get('KIO_WARM') else 0.0)  # a process restarted in place for new code starts its bots at once
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
