@@ -471,6 +471,7 @@ class Bot:
                 hold = time.time() - st.get('over_t', 0) < st.get('over_wait', 0)
                 if st['phase'] and not hold:
                     if st.get('conn', set()) - {me}: st.pop('alone_t', None)
+                    elif st['phase'] == 'lobby' and STAY_ALONE: pass  # a bot alone in a lobby stays, keeping the room open (2026-11-10)
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
@@ -768,6 +769,7 @@ ATTEMPT_WRONG = 0.2
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
+STAY_ALONE = True  # bots never leave a lobby of their own accord, alone or not (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
 LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
