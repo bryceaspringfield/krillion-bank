@@ -8,7 +8,7 @@
 # room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
 #   python kio_light.py K FIRST          K bots numbered FIRST on; their number picks the name (io/bot_names.json)
 # Bots start on an AR(1) path, n(t) = n(t-1) + (1 - PHI) * (K - n(t-1)) a minute (PHI 0.924: 95% of K by minute 38).
-import asyncio, json, os, re, sys, time, random, glob, subprocess
+import asyncio, math, json, os, re, sys, time, random, glob, subprocess
 from curl_cffi.requests import AsyncSession
 from curl_cffi import CurlHttpVersion
 H = '/home/baspring/projects/independent/krillion/'
@@ -340,13 +340,11 @@ class Bot:
                     if isinstance(sub, dict) and sub.get('accepted') is False and sub.get('why') == 'miss': note_miss(st['cat'], st.get('typed'))
                     self.frame(m, st, me)
                     if st.get('gone'): break
-                if st['holder'] == me and st['cat'] and time.time() - st['last'] > 1.3:
+                if st['holder'] == me and st['cat'] and not st.get('typing') and time.time() - st['last'] > st.get('pause', 1.0):
                     a = self.choose(st, me)
                     if a:
-                        st['last'] = time.time(); st['tried'].add(a.lower()); st['typed'] = a
-                        if a in TESTS: st['tt'] += 1; TESTED.setdefault(key(st['cat']), set()).add(a.lower())
-                        await act({'type': 'typing', 'text': a})
-                        await act({'type': 'submit', 'text': a, 'input': {'keys': 0, 'pastes': 0, 'other': 1, 'synthetic': 0, 'gaps': 0, 'mean': None, 'cv': None}})
+                        st['tried'].add(a.lower()); st['typing'] = True
+                        asyncio.get_running_loop().create_task(self.type_out(a, act, st, me))
                 # a room with no answer in 10 minutes is joined again with the playerKey: the site seats a guest in one lobby
                 # at a time ('already in a lobby'), so the bot keeps its room until the room is gone
                 # a room with no answer in 10 minutes: stay while the list shows it running with another player; else take a new
@@ -459,7 +457,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0; st['dud'] = False
+            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0; st['dud'] = False; st['lose_turn'] = len(st['alive'] - {me}) == 1 and random.random() < 0.6
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -510,32 +508,62 @@ class Bot:
                                                'sent': st.get('typed') if who == me else None, 'client': 'light', 'filed': 'seq'}, ensure_ascii=False) + '\n'); self.out.flush()
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
+    async def type_out(self, a, act, st, me):
+        # the answer is typed a key at a time, as a person types it (2026-11-09): a short think, then gaps of about 110 to 260 ms with
+        # irregular lengths, the box sent at most every 220 ms (the site's own client throttle) and whole at the end; the submit states
+        # the keystrokes as the site's client counts them (keys, gaps, their mean in ms, and their coefficient of variation)
+        try:
+            await asyncio.sleep(random.uniform(0.35, 0.9))
+            gaps, sent_t = [], 0.0
+            for i in range(len(a)):
+                if st['holder'] != me or self.st is not st: return
+                g = random.lognormvariate(math.log(min(0.165, 2.8 / max(1, len(a)))), 0.35) + random.uniform(0, 0.012); gaps.append(g * 1000)  # typing takes about 3 s at most
+                await asyncio.sleep(g)
+                if time.time() - sent_t >= 0.22: sent_t = time.time(); await act({'type': 'typing', 'text': a[:i + 1][:40]})
+            await act({'type': 'typing', 'text': a[:40]})
+            if st['holder'] != me: return
+            gs = gaps[1:]; m = sum(gs) / len(gs) if gs else None
+            cv = (round((sum((x - m) ** 2 for x in gs) / (len(gs) - 1)) ** 0.5 / m, 2) if len(gs) >= 2 else None)
+            st['typed'] = a; st['last'] = time.time(); st['pause'] = random.uniform(0.4, 1.1)
+            await act({'type': 'submit', 'text': a, 'input': {'keys': len(a), 'pastes': 0, 'other': 0, 'synthetic': 0, 'gaps': len(gs), 'mean': round(m) if m else None, 'cv': cv}})
+        finally:
+            st['typing'] = False
     def choose(self, st, me):
         # a bot holding the turn never goes quiet (2026-11-09 21:00 ET: 447 rejoins in 30 minutes answered 'You are banned from this
-        # room', each after a bot sent one refused word, or a junk word to lose a one-on-one, and then nothing until its time ran out):
-        # it plays every turn, with the category's own answers, then answers of the most similar categories, then common nouns, one
-        # about every 3 s, until the turn ends
+        # room', each after a bot sent one refused or junk word and then nothing): it keeps answering until the turn ends.
+        # Its known answers go out by tier at random (2026-11-09): plankton or schooler usually (0.75), rare or too clever uncommonly (0.20),
+        # deep cut or krillion rarely (0.05), each group's share spread over the groups with answers left. With one other player left, a
+        # turn is played straight 2 times in 5 and with refused answers someone has sent for this category 3 times in 5, drawn at the
+        # turn's start
         q = st['cat']
         k, sc = M.best(q, 0.75)
+        gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}
+        fresh = lambda xs: [x for x in xs if norm(x) and norm(x) not in gone]
+        if st.get('lose_turn'):
+            if time.time() - st['last'] < 2.5: return None
+            wrong = [x for x in misses(q) if norm(x) not in {norm(y) for y in st['tried']}]
+            if wrong: return random.choice(wrong)
+            if st.get('sim_q') != q: st['sim_q'], st['sim'] = q, similar_answers(q)
+            own = {norm(x) for x in (L[k][1] if k and sc >= 0.9 else [])}
+            w = [x for x in fresh(st['sim'] + random.sample(NOUNS, min(40, len(NOUNS)))) if norm(x) not in own]
+            return w[0] if w else None
+        if k and sc >= 0.9:
+            ans = L[k][1]; tiers = L[k][2] if len(L[k]) > 2 else [0] * len(ans)
+            groups = {g: [a for a, t in zip(ans, tiers) if t in TG[g] and norm(a) and norm(a) not in gone] for g in TG}
+            live = [g for g in TG if groups[g]]
+            if live:
+                g = random.choices(live, weights=[TW[x] for x in live])[0]; return random.choice(groups[g])
         llm = []
         try: llm = json.load(open(LLMF)).get(key(q), [])
         except Exception: pass
-        # answers the game accepted for this category first, the least common first ('the worst answer it knows'), then the language
-        # model's guesses in its own order, most likely first; bank answers of a merely similar category (match under 0.9) come only after
-        # those, and every answer any bot was refused for this category (party_misses.tsv) is skipped (2026-11-09: bots repeated refused
-        # answers, and the reversed model list sent its weakest guesses first, e.g. Saba for a country bordering France)
-        bank = list(reversed(L[k][1])) if k and sc >= 0.9 else []
-        # spellings of one answer count once: lower case without spaces, punctuation, or a leading 'the' (Ping pong, Ping-pong, pingpong)
-        gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}
-        for a in bank + llm:
-            n_ = norm(a)
-            if n_ and n_ not in gone: return a
-        if time.time() - st['last'] < 3: return None  # the guesses below go out about every 3 s
+        for a in fresh(llm): return a
+        if time.time() - st['last'] < 2.5: return None  # the guesses below go out about every 3 s
         if st.get('sim_q') != q: st['sim_q'], st['sim'] = q, similar_answers(q)
-        for a in st['sim'] + random.sample(NOUNS, min(40, len(NOUNS))):
-            n_ = norm(a)
-            if n_ and n_ not in gone: return a
+        for a in fresh(st['sim'] + random.sample(NOUNS, min(40, len(NOUNS)))): return a
         return None
+
+TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
+TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
 
 def similar_answers(q, n=6):
     # the common answers (plankton first) of the n bank categories sharing the most words with q, a letter or number prompt only with
