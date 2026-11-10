@@ -106,7 +106,9 @@ def touch(code):
 # One join pacer a job: the site caps joins per network ('Too many joins from this network'), so a job's bots, which share one
 # egress, send join requests one at a time, GATE['gap'] seconds apart; a refusal pauses every bot of the job for 3 minutes and
 # widens the gap, and each join taken narrows it (2026-11-09: 29 bots retrying on their own drew 402 refusals to 76 joins in 4 minutes).
-GATE = {'gap': float(os.environ.get('JOIN_GAP', '10')), 'last': 0.0, 'until': 0.0, 'lock': None}
+# 6 s a job since 2026-11-09 22:45 ET (was 10): about 3,000 bots were running and 591 seated, their joins near the gates' 636 a minute,
+# and the site refused 17 joins in 10 minutes as too many from a network
+GATE = {'gap': float(os.environ.get('JOIN_GAP', '6')), 'last': 0.0, 'until': 0.0, 'lock': None}
 async def join_slot():
     if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
     async with GATE['lock']:
@@ -121,6 +123,7 @@ FULL = {}  # room code -> time a join found it full; every job's bots skip it fo
 # (2026-11-09 16:26-16:41 ET: 3,521 full refusals against 349 joins, up to 24 on one room); read with the room list every 20 s
 FD = H + '30_io/full/'; os.makedirs(FD, exist_ok=True)
 RJ = H + '30_io/rejoin/'; os.makedirs(RJ, exist_ok=True)
+FULLPH = {}  # the phase the list showed for a room this process was refused as full
 def mark_full(code, skip=600):
     # every bot skips the room for skip seconds (600 for a full room); a lobby left for having too few players is skipped 60 s, since
     # its count changes within a minute, and a 10-minute skip had shut bots out of most lobbies (2026-11-09 20:00 ET: 234 rooms skipped,
@@ -247,7 +250,10 @@ class Bot:
             # a bot joins only a room with 2 or more players already seated, a room between games ('over') included, since its next game
             # starts with the players seated (2026-11-09); rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
-            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= 2 and now - FULL.get(x['code'], 0) > 600]
+            # a room refused as full in a round opens again when the list shows it between games (lobby or over), its eliminated players'
+            # seats then free, whatever is left of the 2-minute skip (2026-11-09: 464 rooms in a round listed open held no bot)
+            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= 2
+                  and (now - FULL.get(x['code'], 0) > 600 or (FULLPH.get(x['code']) == 'round' and x.get('phase') in ('lobby', 'over')))]
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
             # are often none (16:31-16:41 ET: 142 of 509 rooms refusing a join as full listed 3 or more free seats, all in a round)
@@ -296,6 +302,8 @@ class Bot:
             # most refusals come from running rounds, whose listed count leaves out eliminated players' seats, and a round ends within
             # minutes, its room then open between games (2026-11-09 21:15 ET: 986 of 1,175 rooms with 2+ players in a round)
             if 'full' in str(err).lower():
+                x_ = next((x for x in RL.get('rooms') or [] if x['code'] == self.code), None)
+                if x_: FULLPH[self.code] = x_.get('phase')
                 mark_full(self.code, 120); unclaim(self.code, self.who); log(self.name, self.code, 'join refused', err, 'as', self.jname)
                 GATE['last'] = last0; self.code = None; await asyncio.sleep(1); return
             # this guest still sits in another room, which keeps it until an idle kick: the bot takes a fresh guest from the spool
