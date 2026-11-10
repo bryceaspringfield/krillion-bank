@@ -234,16 +234,17 @@ class Bot:
         rs = await rooms_cached(self.s)
         if not self.code:
             now = time.time()
-            # a bot joins only a room with 2 or more players already seated (2026-11-09); rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
+            # a bot joins only a room with 2 or more players already seated, a room between games ('over') included, since its next game
+            # starts with the players seated (2026-11-09); rooms of 2 seats or fewer are left out: a bot lets its time run out as the second-to-last player, which leaves a 1v1 almost
             # no turns to harvest (2026-11-09); rated tables join only through the site's Rated matchmaking, so a code join is refused
-            rs = [x for x in rs if x.get('phase') != 'over' and x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= 2 and now - FULL.get(x['code'], 0) > 600]
+            rs = [x for x in rs if x['maxPlayers'] > 2 and not x.get('rated') and x['players'] < x['maxPlayers'] and x['players'] >= 2 and now - FULL.get(x['code'], 0) > 600]
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
             # are often none (16:31-16:41 ET: 142 of 509 rooms refusing a join as full listed 3 or more free seats, all in a round)
             rj = set()
             try: rj = {e.name for e in os.scandir(RJ) if time.time() - e.stat().st_mtime < 900}
             except OSError: pass
-            rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown'), -x['players'] / x['maxPlayers'], -x['players']))
+            rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown', 'over'), -x['players'] / x['maxPlayers'], -x['players']))
             for x in rs:
                 if claim(x['code'], self.who):
                     self.code = x['code']
@@ -610,7 +611,25 @@ async def status():  # every 10 s: 30_io/status/<JOB>.json lists each seated bot
             os.replace(STATUS + JOB + '.t', STATUS + JOB + '.json')
         except OSError: pass
         await asyncio.sleep(10)
+def take_back_own():
+    # a pool group restarted for new code keeps its id (<pool job>_<group>): the guests its previous process held (tagged with this
+    # id) go back to SPOOL, and the rooms it sat in go to the rejoin queue, since every restart had spent a fresh guest a bot (2026-11-09
+    # 19:00-20:00 ET: 4,063 guests taken, SPOOL empty) and left its games
+    n = r = 0
+    for f in glob.glob(SPOOL + '/guest_*.json.taken.' + JOB):
+        try:
+            if time.time() - os.path.getmtime(f) > 11 * 3600: os.remove(f)
+            else: os.rename(f, f.split('.taken.')[0]); n += 1
+        except OSError: pass
+    try:
+        for b in json.load(open(STATUS + JOB + '.json')).get('bots', []):
+            if b.get('code'):
+                try: open(RJ + b['code'], 'w').close(); r += 1
+                except OSError: pass
+    except (OSError, ValueError): pass
+    return n, r
 async def main():
+    log('guests and rooms of this group\'s previous process taken back', take_back_own())
     log('seats of ended jobs released', await leave_ended())
     log('guests reclaimed from ended jobs', reclaim())
     asyncio.create_task(status())

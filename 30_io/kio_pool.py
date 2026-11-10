@@ -76,7 +76,9 @@ while True:
         if n not in procs and now >= backoff.get(n, 0): start(n, cfg)
     newest = max(os.path.getmtime(f) for f in CODE)
     old = [n for n, pr in procs.items() if pr['t'] < newest and not pr['stopping']]
-    if old and now - last_roll > 20: stop(old[0], 'new code'); last_roll = now
+    # new code rolls out once it has gone 10 minutes without another change: each rollout restarts every group, and a group takes about
+    # 5 minutes to seat its bots again (2026-11-09: ten edits in an hour kept the fleet restarting, 98 bots seated at 20:00 ET)
+    if old and now - last_roll > 20 and now - newest > 600: stop(old[0], 'new code'); last_roll = now
     if W[0] is not None and W[0].poll() is not None: log('writer ended; restarting'); W[0] = writer()
     # a newer pool of this slot (its successor, queued to begin 47 hours in) takes over: this one ends and its groups leave their seats
     q = subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-t', 'R', '-n', f'krill_pool_{SLOT}', '-o', '%i'], capture_output=True, text=True).stdout.split()
