@@ -302,7 +302,7 @@ class Bot:
                         except OSError: pass
                         log(self.name, x['code'], 'rejoining a room a dead bot left')
                     break
-            if not self.code: GATE['last'] = last0; await asyncio.sleep(30); return
+            if not self.code: GATE['last'] = last0; await asyncio.sleep(5); return  # 30 s before 2026-11-10; the list is a shared file now
         else:  # a kept room (a rejoin, a refused name, a stale token): drop it if the whole list lacks it or another bot's claim holds it
             if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}:
                 GATE['last'] = last0; unclaim(self.code, self.who); self.code = None; self.pk = None; return
