@@ -351,6 +351,9 @@ class Bot:
                     sub = m.get('submit') if m.get('t') == 'ack' else None
                     if isinstance(sub, dict) and sub.get('accepted') is False and sub.get('why') == 'miss': note_miss(st['cat'], st.get('typed'))
                     self.frame(m, st, me)
+                    if st.pop('need_sync', False):
+                        st['sync_t'] = time.time(); st['syncs'] = st.get('syncs', 0) + 1; await ws.send_str('{"t":"sync"}')
+                        if st['syncs'] <= 3 or st['syncs'] % 20 == 0: log(self.name, self.code, 'patch off its base; sync', st['syncs'])
                     if st.get('gone'): break
                 # a turn held 8 s with nothing typed is logged with the bot's state (2026-11-09: surface in XJJV and others went silent and were kicked)
                 if st['holder'] == me and st['phase'] == 'round' and time.time() - max(st.get('last', 0), st.get('hold_t', 0), st.get('ty_t', 0)) > 8 and time.time() - st.get('stall_t', 0) > 8:
@@ -453,6 +456,16 @@ class Bot:
                 ok = await leave_seat(self.s, code0, pk, await self.token()); log(self.name, code0, 'left the seat' if ok is True else 'leave refused: ' + str(ok))
     def frame(self, m, st, me):
         p = m.get('room') if m.get('t') == 'snap' else (m.get('patch') or {})
+        # the site's client applies a patch only on the version it was cut from (base), and on any other asks for a whole room ({t: sync});
+        # bots applied every patch, and one missed patch left a stale holder, the turn never seen and the seat kicked for idling
+        # (2026-11-09 21:31 ET: surface in XJJV; read from the room client in the site's bundle)
+        # a sync with no whole room back within 5 s lets the patches through as before
+        if m.get('t') == 'snap' and isinstance(p, dict): st['ver'] = p.get('version'); st['sync_t'] = 0
+        elif m.get('t') == 'patch' and isinstance(p, dict):
+            if st.get('ver') is not None and p.get('base') != st['ver'] and not SYNC_DEAD['on']:
+                if not st.get('sync_t') or time.time() - st['sync_t'] < 5: st['need_sync'] = not st.get('sync_t'); return
+                SYNC_DEAD['on'] = True; log(self.name, self.code, 'sync answered no room in 5 s; patches applied as they come')
+            st['ver'] = p.get('v')
         s_ = p.get('set', p) if m.get('t') == 'patch' else p
         if not isinstance(s_, dict): return
         if 'phase' in s_: st['phase'] = s_['phase']
@@ -616,6 +629,7 @@ def similar_answers(q, n=6):
 
 BOTS = []
 DRAIN = {'on': False}
+SYNC_DEAD = {'on': False}
 STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True); os.chmod(STATUS, 0o700)
 async def leave_seat(s, code, pk, tok=None):  # the page's leave without a socket: POST /rooms/<code>/act {type: leave} with the seat's key and guest token
     # returns True when the server accepts it or the seat is already gone, else the answer it gave
