@@ -105,6 +105,16 @@ def rejoin_codes():
         except OSError: pass
         RJC['s'] = out
     return RJC['s']
+CLL = {'t': 0.0, 's': set()}
+def claimed_codes():
+    # the rooms some bot has claimed, from one listing of 30_io/claims every 3 s a process: the picker had tried claim() on every room of
+    # the list in turn, 2 or 3 NFS operations a room, and the stall watchdog found 53 of 54 stalls there (2026-11-10 03:05 ET); stale
+    # claims (over 90 s) are removed by kio_live.py every 20 s
+    if time.time() - CLL['t'] > 3:
+        try: CLL['s'] = set(os.listdir(CL))
+        except OSError: pass
+        CLL['t'] = time.time()
+    return CLL['s']
 def claim(code, who):
     f = CL + code
     try:
@@ -333,7 +343,9 @@ class Bot:
             # larger games first (2026-11-09 23:20 ET): a room fills and then takes no watcher, since a seat is the only way to see it (the
             # socket and the stream both need a seat's key), so the bots take the rooms with the most players while they still have seats
             rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown', 'over'), -x['players'], -x['players'] / x['maxPlayers']))
+            taken = claimed_codes()  # one listing of 30_io/claims, never a file operation a room
             for x in rs:
+                if x['code'] in taken: continue
                 if claim(x['code'], self.who):
                     self.code = x['code']
                     if x['code'] in rj:

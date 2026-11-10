@@ -171,6 +171,20 @@ def answer_stats():
         except Exception as e: print(time.strftime('%H:%M:%S'), 'answer stats error', str(e)[:200], flush=True)
         time.sleep(60)
 threading.Thread(target=answer_stats, daemon=True).start()
+def claim_pruner():
+    # removes claims no bot has touched for 90 s (a seated bot touches its room every 15 s), since the bots now skip any claimed room
+    # by name and leave the pruning to this one process (2026-11-10)
+    D_ = H + '30_io/claims/'
+    while time.time() < END:
+        now = time.time()
+        try:
+            for e in os.scandir(D_):
+                try:
+                    if now - e.stat().st_mtime > 90: os.remove(e.path)
+                except OSError: pass
+        except OSError: pass
+        time.sleep(20)
+threading.Thread(target=claim_pruner, daemon=True).start()
 EVERY = 5; LAST = [0]
 while time.time() < END:
     t0 = time.time()
