@@ -145,7 +145,7 @@ GATE = {'gap': float(os.environ.get('JOIN_GAP', '6')), 'last': 0.0, 'until': 0.0
 # joins' refusals, and sat out 2-minute pauses (2026-11-10 13:30 ET: one WARP address took 21 joins a minute for 11 groups, the busiest
 # about 51): each group registers in 30_io/gate/<address>/ and keeps its joins at least (groups on the address) x 60 / ADDR_RATE s apart
 ADDR_RATE = 45  # joins a minute an exit address is given, under the 51 measured at the busiest WARP addresses (2026-11-10)
-ADDRK = {'addr': os.environ.get('ADDR', '').strip(), 'n': 0}
+ADDRK = {'addr': os.environ.get('ADDR', '').strip(), 'n': 0, 'ok': 0, 'tm': 0, 'rate': float(ADDR_RATE)}
 def addr_share():
     a = ADDRK['addr']
     if not a:
@@ -154,10 +154,23 @@ def addr_share():
         if not re.fullmatch(r'[0-9a-f.:]+', a): return
         ADDRK['addr'] = a
     d = H + '30_io/gate/' + a + '/'; os.makedirs(d, exist_ok=True)
-    with open(d + JOB, 'w'): pass
-    now = time.time(); n = sum(1 for e in os.scandir(d) if now - e.stat().st_mtime < 60)
-    if n != ADDRK['n']: log('address', a, 'shared by', n, 'groups; joins at least', round(max(1, n) * 60 / ADDR_RATE, 1), 's apart')
-    ADDRK['n'] = n; GATE['floor'] = max(1, n) * 60 / ADDR_RATE
+    # opening an empty file for writing leaves its time unchanged, so the file's time is set outright, and the groups counted are those
+    # whose files are within a minute of this one's (the nodes' clocks differ from the file server's)
+    me = d + JOB
+    with open(me, 'a'): pass
+    os.utime(me, None); t_me = os.stat(me).st_mtime
+    n = sum(1 for e in os.scandir(d) if not e.name.startswith('_') and t_me - e.stat().st_mtime < 60)
+    # the address's join rate is shared and learned: a 'too many joins' refusal cuts it 20%, a join taken adds 0.3 a minute, within 3
+    # to 60 (2026-11-10 14:12 ET: WARP addresses took about 50 joins a minute, Google Cloud and Oracle addresses 5 to 6, with a refusal a join)
+    rf = d + '_rate'
+    try: R = float(open(rf).read().strip() or ADDR_RATE)
+    except (OSError, ValueError): R = float(ADDR_RATE)
+    if ADDRK['ok'] or ADDRK['tm']:
+        R = min(60.0, max(3.0, R * 0.8 ** ADDRK['tm'] + 0.3 * ADDRK['ok'])); ADDRK['ok'] = ADDRK['tm'] = 0
+        with open(rf + '.' + JOB, 'w') as f: f.write(f'{R:.2f}')
+        os.replace(rf + '.' + JOB, rf)
+    if n != ADDRK['n'] or abs(R - ADDRK['rate']) > 5: log('address', a, 'shared by', n, 'groups at', round(R, 1), 'joins a minute; joins at least', round(max(1, n) * 60 / R, 1), 's apart')
+    ADDRK['n'] = n; ADDRK['rate'] = R; GATE['floor'] = max(1, n) * 60 / R
 async def join_slot():
     if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
     async with GATE['lock']:
@@ -165,6 +178,8 @@ async def join_slot():
         if w > 0: await asyncio.sleep(w)
         GATE['last'] = time.time()
 def join_result(ok, toomany):
+    if toomany: ADDRK['tm'] += 1
+    elif ok: ADDRK['ok'] += 1
     if toomany: GATE['gap'] = min(90.0, GATE['gap'] * 1.25); GATE['until'] = time.time() + 120; log('join gap', round(GATE['gap'], 1), 's after a refusal')
     elif ok: GATE['gap'] = max(4.0, GATE['gap'] * 0.9)
 FULL = {}  # room code -> time a join found it full; every job's bots skip it for 10 minutes
