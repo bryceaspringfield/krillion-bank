@@ -8,7 +8,7 @@
 # room seats it, it plays as above; where it watches, it still records every answer (2026-11-07: 366 answers in 15 minutes from 2 bots).
 #   python kio_light.py K FIRST          K bots numbered FIRST on; their number picks the name (io/bot_names.json)
 # Bots start on an AR(1) path, n(t) = n(t-1) + (1 - PHI) * (K - n(t-1)) a minute (PHI 0.924: 95% of K by minute 38).
-import asyncio, math, json, os, re, sys, time, random, glob, subprocess
+import asyncio, collections, math, json, os, re, sys, time, random, glob, subprocess
 from curl_cffi.requests import AsyncSession
 from curl_cffi import CurlHttpVersion
 H = '/home/baspring/projects/independent/krillion/'
@@ -347,10 +347,14 @@ class Bot:
                     except ValueError: m = {}
                     if not isinstance(m, dict): m = {}
                     if m.get('t') not in ('snap', 'patch', 'pong'): log(self.name, 'frame', msg[:200])
+                    elif m.get('t') != 'pong': st.setdefault('raw', collections.deque(maxlen=25)).append(time.strftime('%H:%M:%S ') + msg[:500])
                     sub = m.get('submit') if m.get('t') == 'ack' else None
                     if isinstance(sub, dict) and sub.get('accepted') is False and sub.get('why') == 'miss': note_miss(st['cat'], st.get('typed'))
                     self.frame(m, st, me)
                     if st.get('gone'): break
+                # a turn held 8 s with nothing typed is logged with the bot's state (2026-11-09: surface in XJJV and others went silent and were kicked)
+                if st['holder'] == me and st['phase'] == 'round' and time.time() - max(st.get('last', 0), st.get('hold_t', 0), st.get('ty_t', 0)) > 8 and time.time() - st.get('stall_t', 0) > 8:
+                    st['stall_t'] = time.time(); log(self.name, self.code, 'silent turn: typing', st.get('typing'), 'cat', (st['cat'] or '')[:40], 'choose', repr(self.choose(st, me))[:40], 'alive', me in st['alive'])
                 if st['holder'] == me and st['cat'] and not st.get('typing') and time.time() - st['last'] > st.get('pause', 1.0):
                     a = self.choose(st, me)
                     if a:
@@ -479,7 +483,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['tt'] = 0; st['dud'] = False; st['lose_turn'] = len(st['alive'] - {me}) == 1 and random.random() < 0.6
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = len(st['alive'] - {me}) == 1 and random.random() < 0.6
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -520,6 +524,8 @@ class Bot:
             if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
             if k == 'leave': st['all'].discard(e.get('playerId'))
             if k in ('leave', 'kick') and e.get('playerId') == me and not st.get('gone') and not st.get('leaving'):
+                if st.get('last', 0) > 0 or st.get('phase') == 'round':
+                    for r_ in st.get('raw', ()): log(self.name, self.code, 'frame before removal', r_)
                 st['gone'] = True; log(self.name, self.code, 'removed from the room', json.dumps(e)[:300], 'holder was me', st.get('holder') == me, 'last answer', round(time.time() - st.get('last', 0)), 's ago')
             if k in ('pass', 'reject') and m.get('t') != 'snap' and e.get('seq') not in st['seen'] and cat_of(e.get('seq')):
                 ecat = cat_of(e.get('seq')); st['seen'].add(e.get('seq')); st['act'] = time.time()
@@ -542,7 +548,7 @@ class Bot:
                 if st['holder'] != me or self.st is not st: return
                 g = random.lognormvariate(math.log(min(0.165, 2.8 / max(1, len(a)))), 0.35) + random.uniform(0, 0.012); gaps.append(g * 1000)  # typing takes about 3 s at most
                 await asyncio.sleep(g)
-                if time.time() - sent_t >= 0.22: sent_t = time.time(); await act({'type': 'typing', 'text': a[:i + 1][:40]})
+                if time.time() - sent_t >= 0.22: sent_t = st['ty_t'] = time.time(); await act({'type': 'typing', 'text': a[:i + 1][:40]})
             await act({'type': 'typing', 'text': a[:40]})
             if st['holder'] != me: return
             gs = gaps[1:]; m = sum(gs) / len(gs) if gs else None
