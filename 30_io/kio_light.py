@@ -554,7 +554,7 @@ class Bot:
         # the answer is typed a key at a time, as a person types it (2026-11-09): a short think, then gaps of about 110 to 260 ms with
         # irregular lengths, the box sent at most every 220 ms (the site's own client throttle) and whole at the end; the submit states
         # the keystrokes as the site's client counts them (keys, gaps, their mean in ms, and their coefficient of variation)
-        a = a.lower()  # bots type lowercase only (2026-11-09)
+        a = plain(a)  # bots type lowercase only, with no accents (2026-11-09)
         try:
             await asyncio.sleep(max(random.uniform(0.35, 0.9), st.get('cat_t', 0) + st.get('cat_wait', 0) - time.time()))
             gaps, sent_t = [], 0.0
@@ -606,6 +606,11 @@ class Bot:
         if wrong: return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         return None
 
+FOLD = str.maketrans({'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ð': 'd', 'þ': 'th', 'ł': 'l', 'ı': 'i', '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-'})
+def plain(a):  # lowercase ASCII letters as a US keyboard types them: Pokémon to pokemon, Ærø to aero
+    import unicodedata
+    a = unicodedata.normalize('NFKD', a.lower().translate(FOLD))
+    return ''.join(c for c in a if not unicodedata.combining(c))
 LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
