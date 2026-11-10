@@ -140,11 +140,28 @@ def touch(code):
 # widens the gap, and each join taken narrows it (2026-11-09: 29 bots retrying on their own drew 402 refusals to 76 joins in 4 minutes).
 # 6 s a job since 2026-11-09 22:45 ET (was 10): about 3,000 bots were running and 591 seated, their joins near the gates' 636 a minute,
 # and the site refused 17 joins in 10 minutes as too many from a network
-GATE = {'gap': float(os.environ.get('JOIN_GAP', '6')), 'last': 0.0, 'until': 0.0, 'lock': None}
+GATE = {'gap': float(os.environ.get('JOIN_GAP', '6')), 'last': 0.0, 'until': 0.0, 'lock': None, 'floor': 0.0}
+# the site limits joins by exit address, and groups sharing one (up to 18 on a WARP address) paced themselves apart, drew 'too many
+# joins' refusals, and sat out 2-minute pauses (2026-11-10 13:30 ET: one WARP address took 21 joins a minute for 11 groups, the busiest
+# about 51): each group registers in 30_io/gate/<address>/ and keeps its joins at least (groups on the address) x 60 / ADDR_RATE s apart
+ADDR_RATE = 45  # joins a minute an exit address is given, under the 51 measured at the busiest WARP addresses (2026-11-10)
+ADDRK = {'addr': os.environ.get('ADDR', '').strip(), 'n': 0}
+def addr_share():
+    a = ADDRK['addr']
+    if not a:
+        from curl_cffi import requests as _rq
+        a = _rq.get('https://checkip.amazonaws.com', proxy=PROXY or None, timeout=20).text.strip()
+        if not re.fullmatch(r'[0-9a-f.:]+', a): return
+        ADDRK['addr'] = a
+    d = H + '30_io/gate/' + a + '/'; os.makedirs(d, exist_ok=True)
+    with open(d + JOB, 'w'): pass
+    now = time.time(); n = sum(1 for e in os.scandir(d) if now - e.stat().st_mtime < 60)
+    if n != ADDRK['n']: log('address', a, 'shared by', n, 'groups; joins at least', round(max(1, n) * 60 / ADDR_RATE, 1), 's apart')
+    ADDRK['n'] = n; GATE['floor'] = max(1, n) * 60 / ADDR_RATE
 async def join_slot():
     if GATE['lock'] is None: GATE['lock'] = asyncio.Lock()
     async with GATE['lock']:
-        w = max(GATE['until'], GATE['last'] + GATE['gap']) - time.time()
+        w = max(GATE['until'], GATE['last'] + max(GATE['gap'], GATE['floor'])) - time.time()
         if w > 0: await asyncio.sleep(w)
         GATE['last'] = time.time()
 def join_result(ok, toomany):
@@ -1026,6 +1043,8 @@ async def status():  # every 10 s: 30_io/status/<JOB>.json lists each seated bot
             with open(STATUS + JOB + '.t', 'w') as f: json.dump({'job': JOB, 'egress': os.environ.get('EGRESS', '').split(':')[0], 't': int(time.time()), 'bots': rows}, f)
             os.replace(STATUS + JOB + '.t', STATUS + JOB + '.json')
         except OSError: pass
+        try: await asyncio.to_thread(addr_share)
+        except Exception as e: log('address share error', str(e)[:120])
         await asyncio.sleep(10)
 def take_back_own():
     # a pool group restarted for new code keeps its id (<pool job>_<group>): the guests its previous process held (tagged with this

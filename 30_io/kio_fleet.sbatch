@@ -46,7 +46,7 @@ if [ "$EGRESS" = direct ] && [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]
   export PIN EXCL; echo "$(hostname -s) is $ADDR; resubmitting with ${PIN:-$X}"
   sbatch --parsable $PIN ${PIN:+--comment=$REQUIRE} $X -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=direct,REQUIRE=$REQUIRE,K=${K:-24},FIRST=${FIRST:-1001} -J $SLURM_JOB_NAME /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch; exit 0; fi
 if [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]; then echo "address $ADDR lacks $REQUIRE; stopping"; kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }; exit 0; fi
-export PROXY
+export PROXY ADDR
 # a hard stop 7 minutes before the limit, since a bot hung past HOURS let Slurm kill the job before it named its successor (saas5 and saas9, Nov 8)
 # Slurm signals a cancelled or timed-out job's shell, which passes nothing to a foreground child, so the bots run in the background and
 # the shell forwards SIGTERM: the bots then leave their seats (kio_light.py), where a cancel had left them in their rooms (2026-11-09)
