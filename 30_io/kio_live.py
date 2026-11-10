@@ -103,6 +103,16 @@ def setup():
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
 for _d in (0, 10, 20, 30): threading.Thread(target=lister, args=(_d,), daemon=True).start()
+# the public bank page (10_quizlet/k_publish.sh: rebuilds site/index.html and pushes it on a change) every 30 minutes; it had run
+# only by hand, last at 15:23 ET on 2026-11-09
+def publisher():
+    while time.time() < END:
+        try:
+            r = subprocess.run(['bash', H + '10_quizlet/k_publish.sh'], capture_output=True, text=True, timeout=1500)
+            print(time.strftime('%H:%M:%S'), 'bank page', (r.stdout.strip().splitlines() or [''])[-1][:120], r.stderr.strip()[-200:], flush=True)
+        except Exception as e: print(time.strftime('%H:%M:%S'), 'bank page error', str(e)[:200], flush=True)
+        time.sleep(1800)
+threading.Thread(target=publisher, daemon=True).start()
 EVERY = 5; LAST = [0]
 while time.time() < END:
     t0 = time.time()
