@@ -647,7 +647,7 @@ def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon
     return re.sub(r' +', ' ', a).strip()
 GREET_SHARE, GREETS = 0.616, ['hi', 'hi guys', 'sup', 'hey', 'hello']
 GG_SHARE, GGS = 0.389, ['ggs', 'gg', 'good game']
-LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
+LOSE_SHARE = 0.2810009  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
 
