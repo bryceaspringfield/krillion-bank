@@ -268,6 +268,23 @@ class Bot:
             await asyncio.sleep(10); return
         self.code = d['code']; claim(self.code, self.who); log(self.name, 'rated', size, 'seat', self.code)
         await self.play(d, tok)
+    async def quick_once(self):
+        # unrated Quick Play (POST /quick-play), asked when the picker finds no room: the site seats the bot at a table with a free seat
+        # or opens one; a seat in a room another bot of ours holds is left by the play loop's duplicate rule
+        await join_slot(); tok = await self.token()
+        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        self.jname = pick_name(self.name); size = random.choice(QUICK_SIZES)
+        r = await self.s.post('https://party.krillion.io/quick-play', json={'name': self.jname, 'character': 'krill', 'size': size, 'rated': False, 'seen': [], 'guestToken': tok}, headers=HDR, timeout=90)
+        d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
+        if not d.get('playerKey') or not d.get('code'):
+            err = d.get('error') or r.status_code; log(self.name, 'quick play refused', err, 'as', self.jname)
+            if 'already in a lobby' in str(err).lower(): self.newguest = True
+            if 'different name' in str(err).lower(): self.jname += str(random.randint(0, 9))
+            await asyncio.sleep(10); return
+        self.code = d['code']; ok = claim(self.code, self.who); touch(self.code)
+        log(self.name, 'quick play', size, 'seat', self.code, '' if ok else '(another bot holds the claim)')
+        await self.play(d, tok)
     async def room_once(self):
         if DRAIN['on']: await asyncio.sleep(5); return  # a stopping process takes no new room
         if self.rated and not self.code: return await self.rated_once()
@@ -302,7 +319,12 @@ class Bot:
                         except OSError: pass
                         log(self.name, x['code'], 'rejoining a room a dead bot left')
                     break
-            if not self.code: GATE['last'] = last0; await asyncio.sleep(5); return  # 30 s before 2026-11-10; the list is a shared file now
+            if not self.code:
+                GATE['last'] = last0
+                # no room to pick: the site's Quick Play matchmaking seats the bot, one request a group every QUICK_GAP s, since in a 2-bot test
+                # (2026-11-10) 5 of 6 seats it gave were in rooms our bots held, each duplicate spending a join of the network's budget
+                if QUICK and time.time() - GATE.get('quick_t', 0) > QUICK_GAP: GATE['quick_t'] = time.time(); return await self.quick_once()
+                await asyncio.sleep(5); return  # 30 s before 2026-11-10; the list is a shared file now
         else:  # a kept room (a rejoin, a refused name, a stale token): drop it if the whole list lacks it or another bot's claim holds it
             if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}:
                 GATE['last'] = last0; unclaim(self.code, self.who); self.code = None; self.pk = None; return
@@ -769,6 +791,7 @@ ATTEMPT_WRONG = 0.2
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
+QUICK, QUICK_SIZES, QUICK_GAP = True, ['party', 'crowd'], 30  # idle bots take Quick Play seats (2026-11-10)
 STAY_ALONE = True  # a bot stays in a room where it is the only player, in any phase (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
