@@ -133,7 +133,8 @@ def mark_full(code, skip=600):
     # 85 lobbies open to a join)
     t = time.time() - (600 - skip); FULL[code] = max(FULL.get(code, 0), t) if skip == 600 else t
     try:
-        open(FD + code, 'w').close(); os.utime(FD + code, (t, t))
+        with open(FD + code, 'w') as f_: f_.write(FULLPH.get(code) or '')
+        os.utime(FD + code, (t, t))
     except OSError: pass
 def read_full():
     now = time.time()
@@ -144,7 +145,10 @@ def read_full():
             if now - t > 600:
                 try: os.remove(e.path)
                 except OSError: pass
-            elif t > FULL.get(e.name, 0): FULL[e.name] = t
+            elif t > FULL.get(e.name, 0):
+                FULL[e.name] = t
+                try: FULLPH[e.name] = open(e.path).read().strip() or FULLPH.get(e.name)  # the phase the refusing job saw, shared with every job
+                except OSError: pass
     except OSError: pass
 # the room list, read once every 20 s a job and shared by its bots
 RL = {'t': 0.0, 'rooms': [], 'lock': None}
@@ -219,7 +223,9 @@ class Bot:
                 for k, v in g.items(): s.cookies.set(k, v, domain='krillion.io')
                 while time.time() < END and time.time() - t_guest < 11.5 * 3600 and not getattr(self, 'newguest', False):
                     try: await self.room_once()
-                    except Exception as e: log(self.name, 'room error', str(e)[:100]); await asyncio.sleep(10)
+                    except Exception as e:
+                        log(self.name, 'room error', str(e)[:100]); NETERR.append(time.time()) if 'proxy' in str(e).lower() or 'SOCKS' in str(e) else None
+                        await asyncio.sleep(10)
             if time.time() - t_guest >= 11.5 * 3600 or getattr(self, 'newguest', False):
                 self.newguest = False
                 try: os.remove(gf)
@@ -293,8 +299,10 @@ class Bot:
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
+        if d.get('playerKey'): JOINOK['t'] = time.time()
         if not d.get('playerKey'):
             err = d.get('error') or r.status_code
+            if 'no room has that code' in str(err).lower(): mark_full(self.code, 600)  # the room has ended: every job skips it
             # join_result paused the job's joins; the room goes back to the other jobs, whose networks the site may still accept
             if 'too many' in str(err).lower(): unclaim(self.code, self.who); self.code = None; self.pk = None; return
             # an idle kick or a host's removal refuses the old playerKey only: a fresh join takes a new seat in the same room
@@ -811,6 +819,16 @@ async def leave_ended():
             await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
     return len(seats)
 SRC = [os.path.abspath(__file__), H + '30_io/io_common.py']
+NETERR = collections.deque(maxlen=400); JOINOK = {'t': time.time()}
+async def net_watch():
+    # a process whose proxy has died (every request failing at the proxy for 3 minutes with no join taken) exits, and the pool starts
+    # the group again with a fresh proxy (2026-11-09 23:44 ET: 12 groups failing every request, their bots seating no one)
+    while True:
+        await asyncio.sleep(30)
+        recent = [t for t in NETERR if time.time() - t < 180]
+        if len(recent) >= 40 and time.time() - JOINOK['t'] > 180 and not DRAIN['on']:
+            log('proxy failing:', len(recent), 'errors in 3 minutes and no join; the process ends for a fresh proxy')
+            await leave_all(); os._exit(3)
 async def code_watch():
     # new code reaches a running process without a stop (2026-11-09: each rollout had cut every game short): kio_light.py, the file the pool
     # watches, only starts this one, and an edit of this file or io_common.py which has stood 60 s and compiles makes this process take no
@@ -905,7 +923,7 @@ async def main():
             await leave_all(); os._exit(0)
         asyncio.get_running_loop().create_task(bye())
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_term)
-    KEEP.append(asyncio.create_task(code_watch()))  # a task with no reference left can be collected
+    KEEP.append(asyncio.create_task(code_watch())); KEEP.append(asyncio.create_task(net_watch()))  # a task with no reference left can be collected
     bots, n = [], (float(K) if os.environ.get('KIO_WARM') else 0.0)  # a process restarted in place for new code starts its bots at once
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
