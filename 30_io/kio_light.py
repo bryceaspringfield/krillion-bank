@@ -13,13 +13,14 @@ from curl_cffi.requests import AsyncSession
 from curl_cffi import CurlHttpVersion
 H = '/home/baspring/projects/independent/krillion/'
 sys.path.insert(0, H + '30_io'); sys.path.insert(0, H + '10_quizlet/')
-from io_common import answer_lists, key
+from io_common import answer_lists, key, others_misses
 K, FIRST = int(sys.argv[1]), int(sys.argv[2]); HOURS = float(os.environ.get('HOURS', '2.8')); END = time.time() + HOURS * 3600
 PHI = float(os.environ.get('PHI', '0.924')); PROXY = os.environ.get('PROXY')  # e.g. socks5h://127.0.0.1:18091, an egress outside this node
 NOUNS = json.load(open(H + '30_io/bot_names.json'))['nouns']
 TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 'Ys'] + json.load(open(H + '10_quizlet/names_test.json'))['names']
 LLMF = H + '30_io/llm_answers.json'; CL = H + '30_io/claims/'; os.makedirs(CL, exist_ok=True)
 L, M = answer_lists()
+OM = others_misses()  # wrong answers other players sent, by category key
 TESTED = {}
 # our own refused answers go to party_tested_<FIRST>.jsonl, read only to skip tests already tried; the answer files keep accepted answers only
 TF = open(H + f'30_io/party_tested_{FIRST}.jsonl', 'a')
@@ -431,6 +432,7 @@ class Bot:
             # the page leaves over the room's open socket first, and posts only without one; a post with no guest token left the seat in
             # place, and the room kicked it for idling (2026-11-09 21:06 ET: union left SYGY, its next join answered 'already in a lobby')
             if leaving:
+                st['leaving'] = True
                 try: await act({'type': 'leave'}); await asyncio.sleep(0.5)
                 except Exception: pass
             try: await ws.close()
@@ -511,7 +513,7 @@ class Bot:
             if k == 'join': st['all'].add(e.get('playerId')); st['alive'].add(e.get('playerId'))
             if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
             if k == 'leave': st['all'].discard(e.get('playerId'))
-            if k in ('leave', 'kick') and e.get('playerId') == me and not st.get('gone'):
+            if k in ('leave', 'kick') and e.get('playerId') == me and not st.get('gone') and not st.get('leaving'):
                 st['gone'] = True; log(self.name, self.code, 'removed from the room', json.dumps(e)[:300], 'holder was me', st.get('holder') == me, 'last answer', round(time.time() - st.get('last', 0)), 's ago')
             if k in ('pass', 'reject') and m.get('t') != 'snap' and e.get('seq') not in st['seen'] and cat_of(e.get('seq')):
                 ecat = cat_of(e.get('seq')); st['seen'].add(e.get('seq')); st['act'] = time.time()
@@ -526,6 +528,7 @@ class Bot:
         # the answer is typed a key at a time, as a person types it (2026-11-09): a short think, then gaps of about 110 to 260 ms with
         # irregular lengths, the box sent at most every 220 ms (the site's own client throttle) and whole at the end; the submit states
         # the keystrokes as the site's client counts them (keys, gaps, their mean in ms, and their coefficient of variation)
+        a = a.lower()  # bots type lowercase only (2026-11-09)
         try:
             await asyncio.sleep(random.uniform(0.35, 0.9))
             gaps, sent_t = [], 0.0
@@ -553,14 +556,12 @@ class Bot:
         k, sc = M.best(q, 0.75)
         gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}
         fresh = lambda xs: [x for x in xs if norm(x) and norm(x) not in gone]
-        if st.get('lose_turn'):
+        # a lost turn sends wrong answers other players sent for this category, the more rooms one came from the likelier; with none
+        # recorded the turn is played straight (2026-11-09: a random noun or name, e.g. Mohamed for an Olympic host country, read as a bot)
+        wrong = [x for x in seen_wrong(q, k if sc >= 0.9 else None) if norm(x[0]) not in gone]
+        if st.get('lose_turn') and wrong:
             if time.time() - st['last'] < 2.5: return None
-            wrong = [x for x in misses(q) if norm(x) not in {norm(y) for y in st['tried']}]
-            if wrong: return random.choice(wrong)
-            if st.get('sim_q') != q: st['sim_q'], st['sim'] = q, similar_answers(q)
-            own = {norm(x) for x in (L[k][1] if k and sc >= 0.9 else [])}
-            w = [x for x in fresh(st['sim'] + random.sample(NOUNS, min(40, len(NOUNS)))) if norm(x) not in own]
-            return w[0] if w else None
+            return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         if k and sc >= 0.9:
             ans = L[k][1]; tiers = L[k][2] if len(L[k]) > 2 else [0] * len(ans)
             groups = {g: [a for a, t in zip(ans, tiers) if t in TG[g] and norm(a) and norm(a) not in gone] for g in TG}
@@ -572,13 +573,22 @@ class Bot:
         except Exception: pass
         for a in fresh(llm): return a
         if time.time() - st['last'] < 2.5: return None  # the guesses below go out about every 3 s
+        # past every known answer: answers of the most similar categories, then wrong answers other players sent here (never a random
+        # word, 2026-11-09)
         if st.get('sim_q') != q: st['sim_q'], st['sim'] = q, similar_answers(q)
-        for a in fresh(st['sim'] + random.sample(NOUNS, min(40, len(NOUNS)))): return a
+        for a in fresh(st['sim']): return a
+        if wrong: return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         return None
 
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
 
+def seen_wrong(q, k=None):
+    # other players' wrong answers for q, by its own key and its bank match's key: [(answer, rooms), ...]
+    d = {}
+    for kk in {key(q), k} - {None}:
+        for a, n in OM.get(kk, []): d[a.lower()] = max(d.get(a.lower(), 0), n)
+    return list(d.items())
 def similar_answers(q, n=6):
     # the common answers (plankton first) of the n bank categories sharing the most words with q, a letter or number prompt only with
     # categories naming the same letter or number
@@ -600,6 +610,7 @@ async def leave_seat(s, code, pk, tok=None):  # the page's leave without a socke
         r = await s.post(f'https://party.krillion.io/rooms/{code}/act', json={'playerKey': pk, 'action': {'type': 'leave'}, 'guestToken': tok}, headers=HDR, timeout=10)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         if r.status_code in (200, 404, 410) and d.get('ok') is not False: return True
+        if 'not in this room' in str(d.get('error', '')).lower(): return True  # the socket's leave already took the seat
         return f'{r.status_code} {str(d.get("error") or d)[:120]}'
     except Exception as e: return 'error ' + str(e)[:100]
 OURS = {'t': 0.0, 'ids': set()}

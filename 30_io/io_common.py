@@ -54,6 +54,44 @@ def party_good(path_glob=None):
             spell = max(CASE[k_].items(), key=lambda x: (x[1], x[0][:1].isupper()))[0]
             out[k_] = (P[k_][0], spell, P[k_][1])
     return out
+def others_misses():
+    """Wrong answers other players sent, {category key: [(answer, rooms), ...] most rooms first}: refused answers ('miss') from players
+    who are not our bots, filed under their category's event (filed 'seq') or seen in 2 rooms or more, and never an answer the game
+    accepted for that category; cached like the bank (30_io/.cache/misses.pkl, rebuilt every 30 minutes). A bot losing a turn on purpose
+    sends these, since the refused answers of our own bots were name probes (Maria, Kirk's Dik-Dik) under every category (2026-11-09)."""
+    import pickle, fcntl
+    C = H + '30_io/.cache/'; os.makedirs(C, exist_ok=True); f = C + 'misses.pkl'
+    age = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
+    if age is None or age > 1800:
+        lk = open(C + 'misses.lock', 'w')
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | (fcntl.LOCK_NB if age is not None else 0))
+            age2 = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
+            if age2 is None or age2 > 1800:
+                out = _others_misses_build()
+                with open(f + '.t', 'wb') as g: pickle.dump(out, g, protocol=pickle.HIGHEST_PROTOCOL)
+                os.replace(f + '.t', f); return out
+        except BlockingIOError: pass
+        finally: lk.close()
+    with open(f, 'rb') as g: return pickle.load(g)
+def _others_misses_build():
+    W, ok = {}, set()
+    for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
+        for l in open(f, errors='replace'):
+            try: v = json.loads(l)
+            except ValueError: continue
+            if not v.get('category') or not v.get('answer') or '*' in v['answer']: continue
+            k_ = key(v['category']); a = v['answer'].strip()
+            if v.get('tier') in PARTY_T and v['tier'] != 'miss': ok.add((k_, a.lower())); continue
+            if v.get('tier') != 'miss' or v.get('ours'): continue
+            r = W.setdefault((k_, a.lower()), [{}, set(), False])
+            r[0][a] = r[0].get(a, 0) + 1; r[1].add(v.get('room')); r[2] = r[2] or v.get('filed') == 'seq'
+    out = {}
+    for (k_, al), (sp, rooms, sq) in W.items():
+        if (k_, al) in ok or not (sq or len(rooms) >= 2): continue
+        out.setdefault(k_, []).append((max(sp.items(), key=lambda x: x[1])[0], len(rooms)))
+    for k_ in out: out[k_].sort(key=lambda x: -x[1])
+    return out
 def answer_lists():
     """The bank, from a cache file one process rebuilds every 30 minutes (under a lock): every bot process had built it from about 2
     million multiplayer records at its start, and 84 groups filled both 48 GB pools until the kernel killed bots mid-game (2026-11-09
