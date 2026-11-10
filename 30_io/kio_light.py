@@ -374,17 +374,19 @@ class Bot:
                 # starts if the bot hosts it; otherwise (fewer than 3 players, or another player hosts) the bot leaves for a room with more
                 # people, skipping this one for 10 minutes as if full; a full table starts at once; a matchmaking table (queue) starts
                 # itself and is waited out up to 3 minutes
+                # a bot never stays where it is the only connected player, in any phase or table (2026-11-09): alone for 10 s (time for
+                # the room's first snapshot), it leaves for a room with 2 or more players, skipping this one for 10 minutes as if full
+                if st['phase']:
+                    if st.get('conn', set()) - {me}: st.pop('alone_t', None)
+                    elif time.time() - st.setdefault('alone_t', time.time()) > 10:
+                        log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code); unclaim(self.code, self.who)
+                        self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
                     now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
                     if 'join_t' not in st or ids - st.get('seen_ids', frozenset()): st['join_t'] = now
                     st['seen_ids'] = ids | st.get('seen_ids', frozenset())
                     host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
                     quiet = now - st['join_t'] > 60
-                    # a bot never sits in an empty room: with no other connected player 10 s after its arrival (the list's count can name
-                    # a player who left, or a seat left behind disconnected), it leaves at once (2026-11-09)
-                    if not st.get('queue') and now - st['lobby_t'] > 10 and not (st.get('conn', set()) - {me}):
-                        log(self.name, self.code, 'empty room; another room'); mark_full(self.code); unclaim(self.code, self.who)
-                        self.code = None; self.pk = None; break
                     if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
