@@ -610,8 +610,8 @@ FOLD = str.maketrans({'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 
 def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon, Ærø to aero
     import unicodedata
     a = unicodedata.normalize('NFKD', a.lower().translate(FOLD))
-    a = ''.join(c for c in a if not unicodedata.combining(c)).replace('&', ' and ').replace('+', ' plus ')
-    # no symbols or dashes either (2026-11-09): apostrophes and periods drop (mcdonald's to mcdonalds, dr. to dr), any other mark is a space (spider-man to spider man)
+    a = ''.join(c for c in a if not unicodedata.combining(c)).replace(' & ', ' and ').replace('&', '').replace('+', ' plus ')
+    # no symbols or dashes either (2026-11-09): apostrophes, periods, and an & inside a word drop (mcdonald's to mcdonalds, at&t to att; tom & jerry to tom and jerry), any other mark is a space (spider-man to spider man)
     a = re.sub(r"['.]", '', a); a = re.sub(r'[^a-z0-9 ]+', ' ', a)
     return re.sub(r' +', ' ', a).strip()
 LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
