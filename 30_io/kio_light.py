@@ -183,10 +183,12 @@ def name_mode():
         MODE['t'] = time.time()
     return MODE['v']
 NOUN_SHARE = 1.0  # nouns only since 2026-11-09 18:20 ET: copied player names included inappropriate ones (was 0.2118, else a real player's name)
-# a fresh join takes one of the 50 most common US baby names of 2025, lowercase, US_NAME_SHARE of the time, else the bot's noun (2026-11-09)
-US_NAMES = json.load(open(H + '30_io/bot_names.json')).get('us_names', []); US_NAME_SHARE = 0.3
+# a fresh join takes one of the 100 most common US baby names of 2025 US_NAME_SHARE of the time, capitalized or lowercase at even
+# odds, else the bot's noun (2026-11-09)
+US_NAMES = json.load(open(H + '30_io/bot_names.json')).get('us_names', []); US_NAME_SHARE = 2 / 3
 def pick_name(noun):
-    if US_NAMES and random.random() < US_NAME_SHARE: return random.choice(US_NAMES)
+    if US_NAMES and random.random() < US_NAME_SHARE:
+        n = random.choice(US_NAMES); return n.capitalize() if random.random() < 0.5 else n
     if not SEEN_NAMES or random.random() < NOUN_SHARE: return noun
     return random.choice(SEEN_NAMES) + (str(random.randint(0, 9)) if random.random() < 0.5 else '')
 
