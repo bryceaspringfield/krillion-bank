@@ -654,10 +654,21 @@ async def leave_ended():
             await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
     return len(seats)
 async def leave_all():
-    seats = [(b.seat['code'], b.seat['pk']) for b in BOTS if getattr(b, 'seat', None)]
-    async with AsyncSession(impersonate='chrome', http_version=CurlHttpVersion.V1_1, proxy=PROXY or None, curl_options=V6OPT) as s:
-        await asyncio.gather(*[leave_seat(s, c, k) for c, k in seats])
-    log('left', len(seats), 'seats at the end')
+    # every seat a bot holds, its socket open or not: a bot whose socket had closed keeps its seat's key to rejoin, and a stop at that
+    # moment left the seat in the room until it was kicked for idling (2026-11-09 21:13 ET: series as Caleb in UFAA); each leave goes
+    # out on the bot's own session with its guest token
+    async def one(b):
+        st = getattr(b, 'seat', None); pk = getattr(b, 'pk', None)
+        c, k = (st['code'], st['pk']) if st else ((pk[0], pk[1]) if pk and pk[0] else (None, None))
+        if not c: return 0
+        try: tok = await asyncio.wait_for(b.token(), 8)
+        except Exception: tok = None
+        try: r = await asyncio.wait_for(leave_seat(b.s, c, k, tok), 10)
+        except Exception as e: r = str(e)[:80]
+        if r is not True: log(b.name, c, 'leave at the end refused:', r)
+        return 1
+    n = sum(await asyncio.gather(*[one(b) for b in BOTS if getattr(b, 's', None)]))
+    log('left', n, 'seats at the end')
 def view(b):  # the room as a seated bot sees it, for the watch page (kio_live.py publishes it)
     st, me = b.st, b.me; nm = st.get('names', {})
     return {'phase': st.get('phase'), 'game': st.get('game'), 'category': st.get('cat'), 'holder': nm.get(st.get('holder'), ''),
