@@ -4,10 +4,12 @@ import glob, json, sys, time
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 out = sys.argv[1] if len(sys.argv) > 1 else D + 'krillion_bank.html'
 bank = {}; seen = {}
+GAMESP = set()  # answers as a game spelled them (lowercased), for the spelling review below
 for f in sorted(glob.glob(D + 'bank*.jsonl')):
     for l in open(f):
         r = json.loads(l); seen[r['id']] = seen.get(r['id'], 0) + 1
         bank[r['id']] = {'q': r['text'], 'cat': r.get('cat', ''), 'a': [[t, a] for t, a in (r['answers'] or [])]}
+        GAMESP.update(a.lower() for t, a in (r['answers'] or []))
 data = {x['q']: x for x in json.load(open(D + 'krillion_data.json'))}
 test = {}
 try:
@@ -74,7 +76,7 @@ for f in ['../40_multi/answers.jsonl', '../40_multi/ours.jsonl']:
             rows.append(r); bykey[key(v['prompt'])] = r
         if f.endswith('ours.jsonl'):
             r['test'] = [x for x in r['test'] if x[0].lower() != v['answer'].lower()] + [[v['answer'], v['tier'], v.get('points', 0)]]
-        add(r, v['answer'], TI[v['tier']]); mp += 1
+        add(r, v['answer'], TI[v['tier']]); mp += 1; GAMESP.add(v['answer'].lower())
         if f.endswith('ours.jsonl'): add_typed(r, v['answer'], v.get('sent'), TI[v['tier']])
         if f.endswith('answers.jsonl') and v.get('rank') == 1: r['n'] += 1
 # Krillocity's daily prompts (multi/k_blitz_daily.py) by prompt id; Duel and Krillocity race prompts and scored answers (multi/k_modes.py)
@@ -114,7 +116,7 @@ for l in (open(D + '../30_io/io_bank.jsonl') if os.path.exists(D + '../30_io/io_
     r = row_for(v['text'], 'krillion.io · ' + IOK.get(v['kind'], v['kind'])); r['n'] += 1; nio += 1
     r.setdefault('ioq', v['text']); r['io_n'] = r.get('io_n', 0) + 1
     for t, x, sc in v['answers']:
-        if t >= 0: add_io(r, x, t)
+        if t >= 0: add_io(r, x, t); GAMESP.add(x.lower())
 # Puffer Party answers on krillion.io (io/io_party.py): each joins the krillion.io card of the same prompt, else a Puffer Party card;
 # refused answers go under Not accepted
 npy = 0
@@ -133,9 +135,9 @@ for l in [x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in op
         if not g: continue
         v['answer'] = g[1]
     r = row_for(v['category'], 'krillion.io · Puffer Party'); r.setdefault('ioq', v['category'])
-    add_io(r, v['answer'], TI[v['tier']]); npy += 1
+    add_io(r, v['answer'], TI[v['tier']]); npy += 1; GAMESP.add(v['answer'].lower())
     if v.get('ours'): add_typed(r, v['answer'], v.get('sent'), TI[v['tier']], False)
-    if v.get('ours') and v.get('sent') and v['sent'].lower() != v['answer'].lower() and TI[v['tier']] != 6: add_io(r, v['sent'], TI[v['tier']])
+    # our bots' typed text (often misspelled on purpose, e.g. zmbia for Zambia) is no answer of its own: the game's spelling is listed (2026-11-10)
     rk = (v.get('room'), v['category'], v.get('ts', '')[:13]); r.setdefault('rounds', set()).add(rk)
 # the game masks profanity in the browser, and the listener read masked answers until 2026-11-06 ("Moby ****"): each masked answer
 # takes the one answer of its prompt, else of every prompt, which fits its mask (a run of n asterisks stands for n characters);
@@ -224,6 +226,40 @@ for r in rows:
     if 'io' in r: r['io'] = merge(r['io'], 0, 1)
     r['test'] = merge(r['test'], 1, 0)
 print('spellings merged', nmerge)
+# misspellings (2026-11-10: 16,357 near pairs on the cards, e.g. switerland, choclate, german shepard): an answer no game spelled so, or
+# an all-lowercase one, merges into the closest answer on the same card a game spelled, at a folded similarity of 0.88 or more, both 5
+# or more letters with the same digits, at the better tier; candidates share the first letter and lie within 2 letters in length
+GKEY = {fold(x) for x in GAMESP}
+nmisp = 0
+def fix_misspellings(lst, ti, ai):
+    global nmisp
+    G = {}
+    for x in lst:
+        k_ = fold(x[ai])
+        if len(k_) >= 5 and x[ai].lower() in GAMESP: G.setdefault(k_[0], []).append(x)
+    drop = set()
+    for i, x in enumerate(lst):
+        k_ = fold(x[ai])
+        if len(k_) < 5: continue
+        dg = re.sub(r'[^0-9]', '', k_)
+        if x[ai].lower() in GAMESP and not (x[ai].islower() and not k_.isdigit()): continue
+        best, br = None, 0.88
+        for y in G.get(k_[0], []):
+            if y is x: continue
+            k2 = fold(y[ai])
+            if k2 == k_ or abs(len(k2) - len(k_)) > 2 or re.sub(r'[^0-9]', '', k2) != dg: continue
+            if x[ai].lower() in GAMESP and not any(c.isupper() for c in y[ai]): continue
+            r_ = difflib.SequenceMatcher(None, k_, k2).ratio()
+            if r_ >= br: best, br = y, r_
+        if best is not None:
+            rk = lambda v: TI.get(v, 6) if isinstance(v, str) else v
+            if rk(x[ti]) != 6 and (rk(best[ti]) == 6 or rk(x[ti]) > rk(best[ti])): best[ti] = x[ti]
+            drop.add(i); nmisp += 1
+    return [x for i, x in enumerate(lst) if i not in drop]
+for r in rows:
+    r['a'] = fix_misspellings(r['a'], 0, 1)
+    if 'io' in r: r['io'] = fix_misspellings(r['io'], 0, 1)
+print('misspellings merged into the game spelling', nmisp)
 # standard categories: the game's own (playdaily.org's slugs and multiplayer's labels) mapped to 16; a prompt with none (krillion.io's
 # sheets and Puffer Party, a new multiplayer wording) takes the category of its closest playdaily.org prompt, else General knowledge
 STD = {'Animals & nature': 'animals, nature, plants-fungi, earth, ANIMALS',
@@ -300,6 +336,9 @@ mark{background:#ffe680;padding:0}
 <nav class="pg" id="pgtop"></nav><main id="list"></main><nav class="pg" id="pgbot"></nav>
 <script>
 const DATA = __DATA__;
+// a prompt's share of every prompt dealt, in tenths of a percent; a share under 0.1% prints <0.1%
+const TOTN = DATA.reduce((s_, x) => s_ + x.n, 0);
+const pctn = n => { const p = 100 * n / Math.max(1, TOTN); return p > 0 && p < 0.05 ? '<0.1%' : p.toFixed(1) + '%'; };
 const TN = ['Plankton', 'Too Clever', 'Schooler', 'Rare', 'Deep Cut', 'One in a Krillion', 'Not accepted'];
 const TID = {'ONE IN A KRILLION': 'One in a Krillion', 'DEEP CUT': 'Deep Cut', 'RARE': 'Rare', 'SCHOOLER': 'Schooler', 'TOO CLEVER': 'Too Clever', 'PLANKTON': 'Plankton', krillion: 'One in a Krillion', deepcut: 'Deep Cut', rare: 'Rare', schooler: 'Schooler', tooclever: 'Too Clever', plankton: 'Plankton', miss: 'not accepted'};
 const cats = [...new Set(DATA.map(d => d.cat).filter(Boolean))].sort();
@@ -343,7 +382,7 @@ function render() {
   const np = Math.max(1, Math.ceil(hits.length / PER)); page = Math.min(page, np); const shown = hits.slice((page - 1) * PER, page * PER);
   L.innerHTML = shown.map(d => {
     const ms = mineSet(d), ps = prefOf(d); const tiers = [5, 4, 3, 2, 1, 0, 6].filter(t => t === 6 || SHOW.has(t));
-    let h = `<div class="p" data-i="${DATA.indexOf(d)}"><div class="q"><span${d.alt && d.alt.length ? ` class="aw" title="${esc('Also worded: ' + d.alt.join('; '))}"` : ''}>${hl(d.q, s)}</span><small>${esc(d.cat)}${d.src ? ' · ' + d.src : ''}</small><span class="seen" title="Times we saw this prompt dealt">${d.n.toLocaleString()}</span></div>`;
+    let h = `<div class="p" data-i="${DATA.indexOf(d)}"><div class="q"><span${d.alt && d.alt.length ? ` class="aw" title="${esc('Also worded: ' + d.alt.join('; '))}"` : ''}>${hl(d.q, s)}</span><small>${esc(d.cat)}${d.src ? ' · ' + d.src : ''}</small><span class="seen" title="Times we saw this prompt dealt, and its share of every prompt dealt">${d.n.toLocaleString()} (${pctn(d.n)})</span></div>`;
     for (const t of tiers) { const a = d.a.filter(x => x[0] === t); if (!a.length) continue;
       // refused answers stay in the page source as a comment
       if (t === 6) { h += `<!-- Not accepted (${a.length}): ${a.map(x => x[1]).join('; ').replace(/--/g, '- -').replace(/>/g, '&gt;')} -->`; continue; }
