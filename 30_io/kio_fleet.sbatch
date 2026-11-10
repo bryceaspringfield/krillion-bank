@@ -49,7 +49,9 @@ export PROXY
 # HOURS=0.15 got HOURS plus 180 s, exactly its limit, and Slurm killed it (krill_fleet_19901, 2026-11-09)
 STOP=$(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}'); JEND=$(date -d "$(squeue -h -j "$SLURM_JOB_ID" -o %e 2>/dev/null)" +%s 2>/dev/null || echo 0)
 LEFT=$((JEND - $(date +%s))); [ $LEFT -gt 3600 ] && M=420 || M=90; [ $((LEFT - M)) -gt 60 ] && [ $((LEFT - M)) -lt $STOP ] && STOP=$((LEFT - M))
-timeout -k 30 $STOP /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
+# timeout's kill comes 100 s after any SIGTERM it passes on, forwarded ones included: at 30 s it killed a group still draining for new
+# code before its bots left their seats (2026-11-09 21:49 ET: Owen in VGRS, kicked for idling); the pool's own kill comes at 90 s
+timeout -k 100 $STOP /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
 BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM
 # a gateway group restarts when the gateway lists its egress at another URL: the gateway job restarted on another node and 7 groups kept
 # the old proxy, every connection refused (2026-11-09 17:30-17:47 ET)
