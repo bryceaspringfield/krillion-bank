@@ -509,6 +509,7 @@ class Bot:
         if isinstance(s_.get('category'), dict) and s_['category'].get('text') != st['cat']:
             st['prev_cat'], st['prev_from'] = st['cat'], st.get('cat_from')
             st['cat'] = s_['category']['text']; st['used'] = set(); st['tried'] = set(); st['act'] = time.time()
+            st['cat_t'] = time.time(); st['cat_wait'] = min(2.3, max(1.2, random.gauss(1.65, 0.2)))  # a new prompt is read about 1.65 s before typing (2026-11-09)
             if m.get('t') == 'snap': st['cat_from'] = max([e['seq'] for e in evs if isinstance(e.get('seq'), int)] or [0])
             elif cseqs: st['cat_from'] = max(cseqs)
             elif (st.get('pending_cs') or -1) > (st['prev_from'] if st['prev_from'] is not None else -1): st['cat_from'] = st['pending_cs']
@@ -555,7 +556,7 @@ class Bot:
         # the keystrokes as the site's client counts them (keys, gaps, their mean in ms, and their coefficient of variation)
         a = a.lower()  # bots type lowercase only (2026-11-09)
         try:
-            await asyncio.sleep(random.uniform(0.35, 0.9))
+            await asyncio.sleep(max(random.uniform(0.35, 0.9), st.get('cat_t', 0) + st.get('cat_wait', 0) - time.time()))
             gaps, sent_t = [], 0.0
             for i in range(len(a)):
                 if st['holder'] != me or self.st is not st: return
