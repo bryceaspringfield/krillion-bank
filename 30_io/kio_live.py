@@ -131,6 +131,13 @@ def build():
     run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
     # a seated bot's own view gives the room's phase (10 s old), where the list's is up to 100 s old (2026-11-09: 12% of rooms with a bot differed)
     rows = [[x['code'], (VIEWS.get(x['code']) or {}).get('phase') or x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
+    # a room a bot sits in which the list misses (a full or running room, or one opened after the read) counts too, with its phase and
+    # players from the bot's own view (2026-11-10 13:22 ET: 685 of 1,637 seated bots sat in rooms the list lacked, 481 of them in a round)
+    have = {r[0] for r in rows}
+    for code, bs in seat.items():
+        v = VIEWS.get(code)
+        if code in have or not v or not v.get('phase'): continue
+        n = len(v.get('players', [])); rows.append([code, v['phase'], n, n, bs])
     rows.sort(key=lambda r: (not r[4], r[1] != 'lobby', -r[2]))
     cov = sum(bool(r[4]) for r in rows)
     return {'t': int(time.time()), 'rooms_running': len(rows), 'rooms_with_bot': cov,
@@ -168,7 +175,7 @@ threading.Thread(target=publisher, daemon=True).start()
 # answer is new the first time its (prompt, answer) pair, both reduced to letters and digits as in coverage_estimate.py, appears
 # accepted in any file; the page shows new answers and new prompts first seen in the last hour, accepted answers recorded in the last
 # hour, and the distinct accepted answers held
-ANS = {'off': {}, 'first_a': {}, 'first_p': {}, 'stats': None}
+ANS = {'off': {}, 'first_a': {}, 'first_p': {}, 'last_a': {}, 'min': {}, 'stats': None}
 def answer_stats():
     import re as _re
     kk = lambda t: _re.sub(r'[^a-z0-9]', '', (t or '').lower())
@@ -192,12 +199,18 @@ def answer_stats():
                     if not c or not a: continue
                     if ts < ANS['first_p'].get(c, '~'): ANS['first_p'][c] = ts
                     if ts < ANS['first_a'].get((c, a), '~'): ANS['first_a'][(c, a)] = ts
-                    recent.append(ts)
+                    recent.append(ts); ANS['last_a'][(c, a)] = max(ts, ANS['last_a'].get((c, a), ''))
+                    ANS['min'][ts[:16]] = ANS['min'].get(ts[:16], 0) + 1
             hr = (datetime.datetime.now() - datetime.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%S')
             recent = [t for t in recent if t >= hr]
             ANS['stats'] = {'new_answers_hour': sum(t >= hr for t in ANS['first_a'].values()),
                             'new_prompts_hour': sum(t >= hr for t in ANS['first_p'].values()),
                             'answers_recorded_hour': len(recent), 'answers_distinct': len(ANS['first_a']), 'prompts_distinct': len(ANS['first_p'])}
+            # the last 24 hours: accepted answers recorded (per-minute counts), distinct prompt-answer pairs seen, and pairs first seen
+            day = (datetime.datetime.now() - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
+            for m in [m for m in ANS['min'] if m < day[:16]]: ANS['min'].pop(m)
+            ANS['stats'].update({'answers_recorded_day': sum(ANS['min'].values()), 'answers_unique_day': sum(t >= day for t in ANS['last_a'].values()),
+                                 'new_answers_day': sum(t >= day for t in ANS['first_a'].values())})
         except Exception as e: print(time.strftime('%H:%M:%S'), 'answer stats error', str(e)[:200], flush=True)
         time.sleep(60)
 threading.Thread(target=answer_stats, daemon=True).start()
