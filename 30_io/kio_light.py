@@ -370,26 +370,29 @@ class Bot:
                     st['autojoin'] = True; await act({'type': 'auto-join', 'enabled': True})
                 if st['phase'] in ('lobby', 'over') and st.get('me_ready') is False and time.time() - st.get('again_t', 0) > 30:
                     st['again_t'] = time.time(); await act({'type': 'again'}); log(self.name, self.code, 'ready for the next game')
-                # a bot waiting over 3 minutes in a lobby for a game to start leaves its seat for another room, skipping this one for 10
-                # minutes as if full (2026-11-09)
+                # the lobby rule (2026-11-09): a minute after the last player joined (or the bot arrived), a table of 3 or more players
+                # starts if the bot hosts it; otherwise (fewer than 3 players, or another player hosts) the bot leaves for a room with more
+                # people, skipping this one for 10 minutes as if full; a full table starts at once; a matchmaking table (queue) starts
+                # itself and is waited out up to 3 minutes
                 if st['phase'] == 'lobby':
-                    st.setdefault('lobby_t', time.time())
-                    if time.time() - st['lobby_t'] > 180:
-                        log(self.name, self.code, 'lobby waited 3 minutes; another room'); mark_full(self.code); unclaim(self.code, self.who)
+                    now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
+                    if 'join_t' not in st or ids - st.get('seen_ids', frozenset()): st['join_t'] = now
+                    st['seen_ids'] = ids | st.get('seen_ids', frozenset())
+                    host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
+                    quiet = now - st['join_t'] > 60
+                    if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
+                        if now - st.get('start_t', 0) > 15:
+                            st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
+                    elif (quiet and not st.get('queue') and not (host and len(ids) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
+                        log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
-                else: st.pop('lobby_t', None)
+                else:
+                    for k_ in ('lobby_t', 'join_t', 'seen_ids'): st.pop(k_, None)
                 # a host bot keeps its table at 6 to 8 seats (the room page's SEATS setting, at least the players seated; 2026-11-09)
                 if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue') and st.get('maxp') and time.time() - st.get('seats_t', 0) > 30:
                     want = max(len(st['all']), 6) if st['maxp'] < 6 else (max(len(st['all']), 8) if st['maxp'] > 8 else None)
                     if want and want != st['maxp']:
                         st['seats_t'] = time.time(); await act({'type': 'settings', 'settings': {'maxPlayers': want}}); log(self.name, self.code, 'seats', st['maxp'], 'to', want)
-                if st['phase'] == 'lobby' and st.get('host') == me and not st.get('queue'):
-                    # 3 or more connected, ready players (the bot counted) and nobody joining or leaving for 60 s, or a full room (2026-11-09:
-                    # with a 20 s wait a player left as the game started, leaving 2)
-                    nr = len(st.get('ready', ())); roster = frozenset(st.get('ready', ()))
-                    if roster != st.get('roster'): st['roster'], st['nr_t'] = roster, time.time()
-                    if nr >= 3 and len(st['all']) >= 3 and (nr >= (st.get('maxp') or 99) or time.time() - st['nr_t'] > 60) and time.time() - st.get('start_t', 0) > 15:
-                        st['start_t'] = time.time(); await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                 if time.time() - st.get('said', 0) > 30:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
