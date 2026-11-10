@@ -21,7 +21,7 @@ def rooms():
     for _ in range(400):
         r = tl.s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
         if r.status_code != 200: return None
-        d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
+        d = r.json(); tp = time.time(); out += [dict(x, _t=tp) for x in d.get('rooms', [])]; cur = d.get('nextCursor')
         if not cur: break
     return out
 
@@ -72,9 +72,13 @@ def lister(delay):
                 RF = H + '30_io/.cache/rooms.json'
                 with open(RF + f'.{threading.get_ident()}', 'w') as fh: json.dump({'t': t0, 'rooms': rs}, fh, separators=(',', ':'))
                 os.replace(RF + f'.{threading.get_ident()}', RF)
+                # each room takes the time of the page naming it, and stays until a whole read has missed it: 20 s, or the last read's
+                # length plus 10 s (2026-11-10 13:00 ET: a whole read grew to 39 s for 2,498 rooms, and the old rule, 20 s from the
+                # read's start, dropped every room, showing 0 running rooms)
                 for x in rs:
-                    if x['code'] not in SEEN or SEEN[x['code']][0] < t0: SEEN[x['code']] = (t0, x)
-                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 20]: SEEN.pop(c, None)
+                    if x['code'] not in SEEN or SEEN[x['code']][0] < x['_t']: SEEN[x['code']] = (x['_t'], x)
+                keep = max(20, time.time() - t0 + 10)
+                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > keep]: SEEN.pop(c, None)
                 LIST['rooms'] = [x for _, x in list(SEEN.values())]
         except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
         time.sleep(max(1, 8 - (time.time() - t0)))
