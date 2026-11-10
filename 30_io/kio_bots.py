@@ -574,7 +574,7 @@ class Bot:
         if isinstance(s_.get('settings'), dict) and s_['settings'].get('maxPlayers'): st['maxp'] = s_['settings']['maxPlayers']
         if 'gameNumber' in s_ and s_['gameNumber'] != st['game']: st['game'] = s_['gameNumber']; st['alive'] = set(st['all'])
         if 'holderId' in s_:
-            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE); st['wf'] = (1 if random.random() < 0.8 else 2) if random.random() < WRONG_FIRST else 0; st['wf_sent'] = 0
+            if s_['holderId'] == me and st['holder'] != me: st['hold_t'] = time.time(); st['tt'] = 0; st['dud'] = False; st['lose_turn'] = random.random() < (LOSE_DUEL if len(st['alive'] - {me}) == 1 else LOSE_SHARE)
             st['holder'] = s_['holderId']
         # an update changing the category can also report the old category's last answers: events before its 'category' event belong
         # to the category before it
@@ -710,9 +710,10 @@ class Bot:
         if st.get('lose_turn') and wrong:
             if time.time() - st['last'] < 2.5: return None
             return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
-        if st.get('wf', 0) > st.get('wf_sent', 0) and wrong:  # a won turn opening on another player's wrong answer (WRONG_FIRST)
-            if st.get('wf_sent') and time.time() - st['last'] < 2.5: return None
-            st['wf_sent'] = st.get('wf_sent', 0) + 1; return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
+        # outside a duel each answer sent is another player's wrong answer at ATTEMPT_WRONG, the rest correct
+        if wrong and len(st['alive'] - {me}) != 1 and random.random() < ATTEMPT_WRONG:
+            if time.time() - st['last'] < 2.5: return None
+            return random.choices([x[0] for x in wrong], weights=[x[1] for x in wrong])[0]
         if k and sc >= 0.9:
             ans = L[k][1]; tiers = L[k][2] if len(L[k]) > 2 else [0] * len(ans)
             groups = {g: [a for a, t in zip(ans, tiers) if t in TG[g] and norm(a) and norm(a) not in gone] for g in TG}
@@ -760,9 +761,9 @@ def abbrevs():  # {norm(answer): {short form: rooms and players typing it}} from
         ABR['d'] = {k: m for k, m in ABR['d'].items() if m}
     return ABR['d']
 BIG = 6  # a room of this many connected players is kept through a quiet lobby
-# a turn the bot wins opens on 1 (4 in 5) or 2 wrong answers other players sent for the category at this rate: other players sent a refused
-# word before their accepted answer in 3.5% of 2,879,169 scoring turns, our bots in 0.2% of 334,122 (party_answers_*.jsonl, 2026-11-10)
-WRONG_FIRST = 0.035
+# outside a duel (the bot and one other player, LOSE_DUEL) 80% of the answers a bot sends are correct and 20% are wrong answers other
+# players sent for the category (2026-11-10; before, a won turn opened on a wrong answer at 3.5%, other players' measured rate)
+ATTEMPT_WRONG = 0.2
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
