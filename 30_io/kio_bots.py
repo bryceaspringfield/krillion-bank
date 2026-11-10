@@ -527,7 +527,9 @@ class Bot:
                 hold = time.time() - st.get('over_t', 0) < st.get('over_wait', 0)
                 if st['phase'] and not hold:
                     if st.get('conn', set()) - {me}: st.pop('alone_t', None)
-                    elif STAY_ALONE: pass  # a bot alone in a room stays, in any phase, keeping the room open (2026-11-10)
+                    # a bot alone in a room stays, keeping the room open, except a lobby (or a room between games) it has been alone in for
+                    # ALONE_MAX seconds, which it leaves so the empty room can close (2026-11-10: 1,075 rooms held only bots at 03:14 ET)
+                    elif STAY_ALONE and not (st['phase'] in ('lobby', 'over') and time.time() - st.setdefault('alone_t', time.time()) >= ALONE_MAX): pass
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
@@ -826,6 +828,7 @@ ATTEMPT_WRONG = 0.2
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
 QUICK, QUICK_SIZES, QUICK_GAP = True, ['party', 'crowd'], 30  # idle bots take Quick Play seats (2026-11-10)
+ALONE_MAX = 300  # seconds alone in a lobby before the bot leaves it (2026-11-10)
 STAY_ALONE = True  # a bot stays in a room where it is the only player, in any phase (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)
