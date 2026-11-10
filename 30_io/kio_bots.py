@@ -830,9 +830,9 @@ def abbrevs():  # {norm(answer): {short form: rooms and players typing it}} from
         ABR['d'] = {k: m for k, m in ABR['d'].items() if m}
     return ABR['d']
 BIG = 6  # a room of this many connected players is kept through a quiet lobby
-# outside a duel (the bot and one other player, LOSE_DUEL) 94% of the answers a bot sends are correct and 6% are wrong answers other
+# outside a duel (the bot and one other player, LOSE_DUEL) a turn opens on a wrong answer at 23%, then scores, wrong answers being those other
 # players sent for the category (2026-11-10; before, a won turn opened on a wrong answer at 3.5%, other players' measured rate)
-ATTEMPT_WRONG = 0.2 * 0.3  # 70% less common (2026-11-10)
+ATTEMPT_WRONG = 0.23  # a turn with 2 or more other players opens on a wrong answer, then scores, at this rate (2026-11-10)
 # coverage first (2026-11-10, 3,268 of 3,970 running bots held no seat): a bot joins a lobby holding only its host and stays in a lobby
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
@@ -840,8 +840,8 @@ QUICK, QUICK_SIZES, QUICK_GAP = True, ['party', 'crowd'], 30  # idle bots take Q
 ALONE_MAX = 10  # seconds alone in a lobby or between games before the bot leaves it, so the room closes (2026-11-10; 300 at 03:20 ET); the 10 s cover a join, before the others show as connected
 STAY_ALONE = True  # a bot stays in a room where it is the only player, in any phase (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
-LOSE_DUEL = 0.6 * 0.3  # with one other player left a turn is lost at this rate (2026-11-10; 0.6, then 70% less common)
-LOSE_SHARE = 0.2810009 * 0.3  # 70% less common (2026-11-10); in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
+LOSE_DUEL = 1 / 3  # with one other player left a turn is lost at this rate (2026-11-10)
+LOSE_SHARE = 0.08  # 2026-11-10; in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
 
