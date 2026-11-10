@@ -75,13 +75,23 @@ def lister(delay):
         except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
         time.sleep(max(1, 8 - (time.time() - t0)))
 VIEWS = {}
+def bot_state(v):
+    # what a seated bot is doing, from its own view of the room: 'playing' in a round it is still in, 'watching' a round it is out of
+    # (eliminated, or seated after the round began), 'waiting' in a lobby or countdown, 'between games' after a game
+    if not v: return ''
+    me = [p for p in v.get('players', []) if len(p) > 2 and p[2]]
+    ph = v.get('phase')
+    if ph == 'round': return 'playing' if me and me[0][1] else 'watching'
+    if ph in ('lobby', 'countdown'): return 'waiting'
+    if ph == 'over': return 'between games'
+    return ''
 def build():
     rs = LIST['rooms']
     if rs is None: return None
     seat = {}
     VIEWS.clear()
     for code, nm, since, jid, v in seats():
-        seat.setdefault(code, []).append([nm, since])
+        seat.setdefault(code, []).append([nm, since, bot_state(v)])
         if v and code not in VIEWS: VIEWS[code] = dict(v, code=code, bot=nm, since=since, t=int(time.time()))
     # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
     run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
@@ -94,6 +104,8 @@ def build():
             'rooms_empty_without_bot': sum(not r[4] and r[2] == 0 for r in rows),
             'rooms_two_bots': sum(len(r[4]) > 1 for r in rows),
             'bots_seated': sum(len(v) for v in seat.values()),
+            'bots_playing': sum(b[2] == 'playing' for v in seat.values() for b in v),
+            'bots_watching': sum(b[2] == 'watching' for v in seat.values() for b in v),
             'bots_in_ended_rooms': sum(len(v) for k, v in seat.items() if k not in {r[0] for r in rows}),
             'cols': ['code', 'phase', 'players', 'max_players', 'bots'], 'rooms': rows}
 
