@@ -871,7 +871,7 @@ async def main():
     log('guests and rooms of this group\'s previous process taken back', take_back_own())
     log('seats of ended jobs released', await leave_ended())
     log('guests reclaimed from ended jobs', reclaim())
-    asyncio.create_task(status())
+    KEEP.append(asyncio.create_task(status()))
     import signal
     def on_term():  # Slurm sends SIGTERM to a cancelled or timed-out job, then SIGKILL 30 s later
         if DRAIN.get('term'): return  # the pool signals the process group and the shell forwards the same signal: one stop
