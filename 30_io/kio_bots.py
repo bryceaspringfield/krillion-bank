@@ -70,17 +70,41 @@ def reclaim():
             os.rename(f, f.split('.taken.')[0]); n += 1
         except OSError: pass
     return n
+GQ = {'t': 0.0, 'l': []}
 async def guest():
     # the oldest unused guest kio_mint.py left in SPOOL, taken by rename so two bots never share one; the file stays, tagged with
     # this job's ID, until the guest is spent, so a cancelled job's guests serve the next job
+    # the spool's listing (about 16,000 files over NFS) is read once a minute a process and handed out in order, since each bot listing
+    # it at a restart stalled the event loop (2026-11-10)
     while True:
-        for f in sorted(glob.glob(SPOOL + '/guest_*.json')):
+        if not GQ['l'] or time.time() - GQ['t'] > 60: GQ['l'] = sorted(glob.glob(SPOOL + '/guest_*.json'), reverse=True); GQ['t'] = time.time()
+        while GQ['l']:
+            f = GQ['l'].pop()
             t = f + '.taken.' + JOB
             try: os.rename(f, t)
             except OSError: continue
             return json.load(open(t)), os.path.getmtime(t), t
         await asyncio.sleep(3)
 
+RJC = {'t': 0.0, 's': set()}
+def rejoin_codes():
+    # the rooms dead bots left (30_io/rejoin/<code>, 15 minutes), scanned once every 10 s a process and pruned of stale files: every pick
+    # had stat'ed all 3,072 files over NFS, never pruned, and with thousands of idle bots picking, each process's event loop stalled
+    # 50 to 76 s at a time, its seated bots kicked for idling (2026-11-10 02:41-02:46 ET: fan in JNZU)
+    now = time.time()
+    if now - RJC['t'] > 10:
+        RJC['t'] = now; out = set()
+        try:
+            for e in os.scandir(RJ):
+                try: age = now - e.stat().st_mtime
+                except OSError: continue
+                if age < 900: out.add(e.name)
+                elif age > 1800:
+                    try: os.remove(e.path)
+                    except OSError: pass
+        except OSError: pass
+        RJC['s'] = out
+    return RJC['s']
 def claim(code, who):
     f = CL + code
     try:
@@ -305,9 +329,7 @@ class Bot:
             # a lobby or countdown first, then the room closest to full (2026-11-09: a fuller room starts sooner, with less waiting for
             # players), then the larger room; a running round's count omits seats its eliminated players still hold, so its free seats
             # are often none (16:31-16:41 ET: 142 of 509 rooms refusing a join as full listed 3 or more free seats, all in a round)
-            rj = set()
-            try: rj = {e.name for e in os.scandir(RJ) if time.time() - e.stat().st_mtime < 900}
-            except OSError: pass
+            rj = rejoin_codes()
             # larger games first (2026-11-09 23:20 ET): a room fills and then takes no watcher, since a seat is the only way to see it (the
             # socket and the stream both need a seat's key), so the bots take the rooms with the most players while they still have seats
             rs.sort(key=lambda x: (x['code'] not in rj, x.get('phase') not in ('lobby', 'countdown', 'over'), -x['players'], -x['players'] / x['maxPlayers']))
@@ -886,6 +908,12 @@ async def leave_ended():
 SRC = [os.path.abspath(__file__), H + '30_io/io_common.py']
 HOD = H + '30_io/handoff/'; HANDOFF = {}  # bot number -> its guest and seat from the process this one replaced in place
 NETERR = collections.deque(maxlen=400); JOINOK = {'t': time.time()}
+async def lag_watch():
+    # logs each stall of this process's event loop over 3 s: a stalled loop reads no frame for any of its bots, and seated bots are
+    # kicked for idling (2026-11-10: stalls of 50 to 76 s from NFS scans)
+    while True:
+        t = time.time(); await asyncio.sleep(5); d = time.time() - t - 5
+        if d > 3: log('event loop stalled', round(d, 1), 's')
 async def net_watch():
     # a process whose proxy has died (15 proxy errors in 3 minutes with no join taken; groups with a dead proxy reached about 30, and 40 let 12 run on, 2026-11-10) exits, and the pool starts
     # the group again with a fresh proxy (2026-11-09 23:44 ET: 12 groups failing every request, their bots seating no one)
@@ -1002,7 +1030,7 @@ async def main():
             await leave_all(); os._exit(0)
         asyncio.get_running_loop().create_task(bye())
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, on_term)
-    KEEP.append(asyncio.create_task(code_watch())); KEEP.append(asyncio.create_task(net_watch()))  # a task with no reference left can be collected
+    KEEP.append(asyncio.create_task(code_watch())); KEEP.append(asyncio.create_task(net_watch())); KEEP.append(asyncio.create_task(lag_watch()))  # a task with no reference left can be collected
     bots, n = [], (float(K) if os.environ.get('KIO_WARM') else 0.0)  # a process restarted in place for new code starts its bots at once
     while time.time() < END:
         n = n + (1 - PHI) * (K - n); want = min(K, round(n))
