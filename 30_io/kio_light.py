@@ -411,6 +411,17 @@ class Bot:
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
+                # chat as players do (2026-11-09): on joining a lobby, a greeting 2 to 6 s later 61.6% of the time; at the end of a game the
+                # bot reached as one of the last two players, a gg 4.89% of the time; each phrase equally likely
+                if st['phase'] and not st.get('greet_done'):
+                    st['greet_done'] = True
+                    if st['phase'] == 'lobby' and random.random() < GREET_SHARE: asyncio.get_running_loop().create_task(self.chat(act, st, random.choice(GREETS), 2, 6))
+                if st['phase'] == 'round' and me in st['alive'] and len(st['alive']) == 2: st['last2'] = st['game']
+                if st.get('prev_phase') == 'round' and st['phase'] != 'round':
+                    if st.get('last2') is not None and st.get('last2') == st.get('prev_game') and random.random() < GG_SHARE:
+                        asyncio.get_running_loop().create_task(self.chat(act, st, random.choice(GGS), 1, 3))
+                    st['last2'] = None
+                st['prev_phase'], st['prev_game'] = st['phase'], st['game']
                 # a stopping process (SIGTERM, e.g., a rollout of new code) lets each bot still alive in a round play the game out, and the
                 # rest leave at once (2026-11-09 21:25 ET: the rollout closed secret's socket mid-round in CHBW, and the room kicked it for idling)
                 if DRAIN['on'] and not (st['phase'] == 'round' and me in st['alive']):
@@ -550,6 +561,11 @@ class Bot:
                                                'sent': st.get('typed') if who == me else None, 'client': 'light', 'filed': 'seq'}, ensure_ascii=False) + '\n'); self.out.flush()
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
+    async def chat(self, act, st, text, lo, hi):  # the room's chat box (the page sends {type: chat, text})
+        try:
+            await asyncio.sleep(random.uniform(lo, hi))
+            if self.st is st and not st.get('gone') and not st.get('leaving'): await act({'type': 'chat', 'text': text}); log(self.name, self.code, 'chat', text)
+        except Exception: pass
     async def type_out(self, a, act, st, me):
         # the answer is typed a key at a time, as a person types it (2026-11-09): a short think, then gaps of about 110 to 260 ms with
         # irregular lengths, the box sent at most every 220 ms (the site's own client throttle) and whole at the end; the submit states
@@ -614,6 +630,8 @@ def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon
     # no symbols or dashes either (2026-11-09): apostrophes, periods, and an & inside a word drop (mcdonald's to mcdonalds, at&t to att; tom & jerry to tom and jerry), any other mark is a space (spider-man to spider man)
     a = re.sub(r"['.]", '', a); a = re.sub(r'[^a-z0-9 ]+', ' ', a)
     return re.sub(r' +', ' ', a).strip()
+GREET_SHARE, GREETS = 0.616, ['hi', 'hi guys', 'sup', 'hey', 'hello']
+GG_SHARE, GGS = 0.0489, ['ggs', 'gg', 'good game']
 LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
