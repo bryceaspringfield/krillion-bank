@@ -234,11 +234,20 @@ def name_mode():
 NOUN_SHARE = 1.0  # nouns only since 2026-11-09 18:20 ET: copied player names included inappropriate ones (was 0.2118, else a real player's name)
 # a fresh join takes one of the 100 most common US baby names of 2025 US_NAME_SHARE of the time, capitalized or lowercase at even
 # odds, else the bot's noun (2026-11-09)
-US_NAMES = json.load(open(H + '30_io/bot_names.json')).get('us_names', []); US_NAME_SHARE = 2 / 3
+_BN = json.load(open(H + '30_io/bot_names.json'))
+# display names: a first name (the 100 most common US names and the 250 most common worldwide) at 2/3 odds, else a word (the 150
+# nouns and the 250 most frequent words of English Wikipedia); each bot's own name (NOUNS by its number) stays its id (2026-11-10)
+def _uniq(xs):
+    out, s_ = [], set()
+    for x in xs:
+        if x.lower() not in s_: s_.add(x.lower()); out.append(x)
+    return out
+US_NAMES = _uniq(_BN.get('us_names', []) + _BN.get('global_names', [])); US_NAME_SHARE = 2 / 3
+WORDS = _uniq(NOUNS + _BN.get('wiki_words', [])); NOUN_SET |= {x.lower() for x in WORDS}
 def pick_name(noun):
     if US_NAMES and random.random() < US_NAME_SHARE:
-        n = random.choice(US_NAMES); return n.capitalize() if random.random() < 0.5 else n
-    if not SEEN_NAMES or random.random() < NOUN_SHARE: return noun
+        n = random.choice(US_NAMES); return n.capitalize() if random.random() < 0.5 else n.lower()
+    if not SEEN_NAMES or random.random() < NOUN_SHARE: return random.choice(WORDS) if WORDS else noun
     return random.choice(SEEN_NAMES) + (str(random.randint(0, 9)) if random.random() < 0.5 else '')
 
 class Bot:
@@ -828,7 +837,7 @@ ATTEMPT_WRONG = 0.2
 # however long it sits quiet (the quiet rule had left 120 lobbies in 5 minutes); a bot alone in a room still leaves it
 MIN_PLAYERS, LEAVE_LOBBY = 1, False
 QUICK, QUICK_SIZES, QUICK_GAP = True, ['party', 'crowd'], 30  # idle bots take Quick Play seats (2026-11-10)
-ALONE_MAX = 300  # seconds alone in a lobby before the bot leaves it (2026-11-10)
+ALONE_MAX = 10  # seconds alone in a lobby or between games before the bot leaves it, so the room closes (2026-11-10; 300 at 03:20 ET); the 10 s cover a join, before the others show as connected
 STAY_ALONE = True  # a bot stays in a room where it is the only player, in any phase (2026-11-10: 285 lobbies left in 4 minutes as the only player)
 MIN_SEATS = 2  # 2-seat rooms too (2026-11-10; skipped before since a 1v1 yields few turns): bots are plentiful
 LOSE_DUEL = 0.6  # with one other player left a turn is lost at this rate (2026-11-10)

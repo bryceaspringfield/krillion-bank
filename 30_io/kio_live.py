@@ -11,18 +11,44 @@ REPO = H + '.temp/live_repo/'; G = '/home/baspring/.local/bin/git'
 HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party'}
 END = float(os.environ['DEADLINE']) if os.environ.get('DEADLINE') else time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
 
-def rooms():
-    # one kept connection a reader: a new TLS connection for each of about 27 pages made a whole read take about 37 s, where one
-    # session reads it in about 4 s (2026-11-09 20:00 ET: 1,349 rooms in 3.6 s)
+# the room list pages by a cursor <time ms>:<code>, newest first; a page of rooms open over half an hour costs about 0.8 s, where a
+# page of newer rooms costs 0.1 s (2026-11-10 13:20 ET: 50 pages, 2,498 rooms, 39 s on one connection), so a read after the first
+# splits the list into SEG stretches of equal time, measured from the previous read's pages, and reads them at once, each from a
+# cursor made of its start time, until its next cursor passes the next stretch's start; a room two stretches name counts once
+SEG = 8  # 2026-11-10: the slowest stretch bounds a read; 8 stretches bring 39 s to about 5 s
+import concurrent.futures as _cf
+_POOL = _cf.ThreadPoolExecutor(SEG * 2)
+PREV = {'pages': []}  # (the time of the cursor which began the page, seconds the page took), from the last whole read
+def _walk(start, stop):
     import threading as _t
     tl = globals().setdefault('_TLS', _t.local())
     if not hasattr(tl, 's'): tl.s = requests.Session(impersonate='chrome')
-    out, cur = [], None
+    out, pages, cur = [], [], start
     for _ in range(400):
+        a = time.time()
         r = tl.s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
         if r.status_code != 200: return None
-        d = r.json(); tp = time.time(); out += [dict(x, _t=tp) for x in d.get('rooms', [])]; cur = d.get('nextCursor')
-        if not cur: break
+        d = r.json(); tp = time.time(); out += [dict(x, _t=tp) for x in d.get('rooms', [])]
+        pages.append((int(cur.split(':')[0]) if cur else 10 ** 15, tp - a)); cur = d.get('nextCursor')
+        if not cur or (stop is not None and int(cur.split(':')[0]) < stop): break
+    return out, pages
+def rooms():
+    pg = sorted(PREV['pages'], reverse=True)
+    starts = [None]
+    if len(pg) >= SEG * 2:
+        tot = sum(t for _, t in pg); acc = 0
+        for ts, t in pg:
+            acc += t
+            if acc >= tot * len(starts) / SEG and len(starts) < SEG and ts < 10 ** 15: starts.append(ts)
+    stops = [s_ for s_ in starts[1:]] + [None]
+    res = list(_POOL.map(lambda ab: _walk(f'{ab[0]}:ZZZZ' if ab[0] else None, ab[1]), zip(starts, stops)))
+    if any(r_ is None for r_ in res): return None
+    seen, out, pages = set(), [], []
+    for o, p_ in res:
+        pages += p_
+        for x in o:
+            if x['code'] not in seen: seen.add(x['code']); out.append(x)
+    PREV['pages'] = pages
     return out
 
 def seats():
