@@ -111,6 +111,7 @@ def build():
             'bots_playing': sum(b[2] == 'playing' for v in seat.values() for b in v),
             'bots_watching': sum(b[2] == 'watching' for v in seat.values() for b in v),
             'bots_in_ended_rooms': sum(len(v) for k, v in seat.items() if k not in {r[0] for r in rows}),
+            **(ANS['stats'] or {}),
             'cols': ['code', 'phase', 'players', 'max_players', 'bots'], 'rooms': rows}
 
 def git(*a): return subprocess.run([G, '-C', REPO, *a], capture_output=True, text=True)
@@ -133,6 +134,43 @@ def publisher():
         except Exception as e: print(time.strftime('%H:%M:%S'), 'bank page error', str(e)[:200], flush=True)
         time.sleep(1800)
 threading.Thread(target=publisher, daemon=True).start()
+# answer counts for the page (2026-11-10): every party_answers_*.jsonl is read once at start, then only its new lines each minute. An
+# answer is new the first time its (prompt, answer) pair, both reduced to letters and digits as in coverage_estimate.py, appears
+# accepted in any file; the page shows new answers and new prompts first seen in the last hour, accepted answers recorded in the last
+# hour, and the distinct accepted answers held
+ANS = {'off': {}, 'first_a': {}, 'first_p': {}, 'stats': None}
+def answer_stats():
+    import re as _re
+    kk = lambda t: _re.sub(r'[^a-z0-9]', '', (t or '').lower())
+    recent = []  # accepted answers' times, for the hour's count
+    while time.time() < END:
+        try:
+            for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
+                try: n = os.path.getsize(f)
+                except OSError: continue
+                o = ANS['off'].get(f, 0)
+                if n <= o: continue
+                with open(f, 'rb') as fh:
+                    fh.seek(o); chunk = fh.read(n - o)
+                cut = chunk.rfind(b'\n') + 1  # a line still being written waits for the next pass
+                ANS['off'][f] = o + cut
+                for ln in chunk[:cut].decode('utf-8', 'replace').splitlines():
+                    try: d = json.loads(ln)
+                    except ValueError: continue
+                    if d.get('tier') == 'miss' or d.get('why'): continue
+                    c, a, ts = kk(d.get('category')), kk(d.get('answer')), d.get('ts') or ''
+                    if not c or not a: continue
+                    if ts < ANS['first_p'].get(c, '~'): ANS['first_p'][c] = ts
+                    if ts < ANS['first_a'].get((c, a), '~'): ANS['first_a'][(c, a)] = ts
+                    recent.append(ts)
+            hr = (datetime.datetime.now() - datetime.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%S')
+            recent = [t for t in recent if t >= hr]
+            ANS['stats'] = {'new_answers_hour': sum(t >= hr for t in ANS['first_a'].values()),
+                            'new_prompts_hour': sum(t >= hr for t in ANS['first_p'].values()),
+                            'answers_recorded_hour': len(recent), 'answers_distinct': len(ANS['first_a']), 'prompts_distinct': len(ANS['first_p'])}
+        except Exception as e: print(time.strftime('%H:%M:%S'), 'answer stats error', str(e)[:200], flush=True)
+        time.sleep(60)
+threading.Thread(target=answer_stats, daemon=True).start()
 EVERY = 5; LAST = [0]
 while time.time() < END:
     t0 = time.time()
