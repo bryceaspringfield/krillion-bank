@@ -132,7 +132,7 @@ def _answer_lists_build():
     # answers) to 5 (krillion), and krillion.io's own answers and the multiplayer ones come first within a tier: the +10 they had
     # carried put every krillion.io answer behind every other source's, whatever its tier (2026-11-09: rare answers sent first)
     PREF = {'io': 0, 'party': 1, 'bank': 2}
-    # each entry: (prompt, answers, their tiers in the same order); the bots draw answers by tier (kio_light.py TG, TW)
+    # each entry: (prompt, answers, their tiers in the same order); the bots draw answers by tier (kio_bots.py TG, TW)
     out = {}
     for k, v in L.items():
         r = sorted(v['a'].values(), key=lambda x: (-x[0], -PREF.get(x[2], 3))); out[k] = (v['q'], [a for t, a, s in r], [t for t, a, s in r])
