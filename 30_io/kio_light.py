@@ -380,6 +380,11 @@ class Bot:
                     st['seen_ids'] = ids | st.get('seen_ids', frozenset())
                     host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
                     quiet = now - st['join_t'] > 60
+                    # a bot never sits in an empty room: with no other connected player 10 s after its arrival (the list's count can name
+                    # a player who left, or a seat left behind disconnected), it leaves at once (2026-11-09)
+                    if not st.get('queue') and now - st['lobby_t'] > 10 and not (st.get('conn', set()) - {me}):
+                        log(self.name, self.code, 'empty room; another room'); mark_full(self.code); unclaim(self.code, self.who)
+                        self.code = None; self.pk = None; break
                     if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
@@ -426,6 +431,7 @@ class Bot:
                 if isinstance(x, dict) and x.get('id'): st.setdefault('names', {})[x['id']] = (self.jname if x['id'] == me else x.get('name') or '?')
             st['alive'] = {x['id'] for x in plist if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
             st['all'] = {x['id'] for x in plist if isinstance(x, dict) and not x.get('removed')}
+            st['conn'] = {x['id'] for x in plist if isinstance(x, dict) and x.get('connected') and not x.get('removed')}
             st['ready'] = {x['id'] for x in plist if isinstance(x, dict) and x.get('ready') is not False and x.get('connected') and not x.get('removed')}
             for x in plist:
                 if isinstance(x, dict) and x.get('id') == me: st['me_ready'] = x.get('ready')
