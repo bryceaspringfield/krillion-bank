@@ -118,10 +118,20 @@ for l in (open(D + '../30_io/io_bank.jsonl') if os.path.exists(D + '../30_io/io_
 # Puffer Party answers on krillion.io (io/io_party.py): each joins the krillion.io card of the same prompt, else a Puffer Party card;
 # refused answers go under Not accepted
 npy = 0
+# only the multiplayer answers io_common.party_good() keeps (accepted in 2+ rooms, or filed by the category's event since 2026-11-09
+# 19:00 ET, and not filed at a category change), in their most common spelling; a refused answer only when filed by event
+sys.path.insert(0, D + '../30_io'); from io_common import party_good, key as io_key
+PG = party_good()
 for l in [x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in open(f, errors='replace')]:
     try: v = json.loads(l)
     except ValueError: continue
-    if not v.get('category') or v.get('tier') not in TI: continue
+    if not v.get('category') or v.get('tier') not in TI or not v.get('answer'): continue
+    if v['tier'] == 'miss':
+        if v.get('filed') != 'seq': continue
+    else:
+        g = PG.get((io_key(v['category']), v['answer'].lower()))
+        if not g: continue
+        v['answer'] = g[1]
     r = row_for(v['category'], 'krillion.io · Puffer Party'); r.setdefault('ioq', v['category'])
     add_io(r, v['answer'], TI[v['tier']]); npy += 1
     if v.get('ours'): add_typed(r, v['answer'], v.get('sent'), TI[v['tier']], False)
