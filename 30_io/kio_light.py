@@ -419,12 +419,18 @@ class Bot:
                     st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'ready', len(st.get('ready', ())), 'connected', len(st.get('conn', ())), 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
             self.seat = None; pt.cancel(); rt.cancel()
+            leaving = (self.code != code0 or getattr(self, 'newguest', False)) and time.time() < END
+            # the page leaves over the room's open socket first, and posts only without one; a post with no guest token left the seat in
+            # place, and the room kicked it for idling (2026-11-09 21:06 ET: union left SYGY, its next join answered 'already in a lobby')
+            if leaving:
+                try: await act({'type': 'leave'}); await asyncio.sleep(0.5)
+                except Exception: pass
             try: await ws.close()
             except Exception: pass
             # a seat left behind stays in the room as an idle player until the site kicks it, and counted as an opponent (2026-11-09:
             # SQSV held a seat of a bot whose socket never opened beside a live bot, and the two kept the last real player from winning)
-            if (self.code != code0 or getattr(self, 'newguest', False)) and time.time() < END:
-                await leave_seat(self.s, code0, pk); log(self.name, code0, 'left the seat')
+            if leaving:
+                ok = await leave_seat(self.s, code0, pk, await self.token()); log(self.name, code0, 'left the seat' if ok is True else 'leave refused: ' + str(ok))
     def frame(self, m, st, me):
         p = m.get('room') if m.get('t') == 'snap' else (m.get('patch') or {})
         s_ = p.get('set', p) if m.get('t') == 'patch' else p
@@ -580,9 +586,14 @@ def similar_answers(q, n=6):
 
 BOTS = []
 STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True); os.chmod(STATUS, 0o700)
-async def leave_seat(s, code, pk):  # the page's own leave: POST /rooms/<code>/act {type: leave} with the seat's key, no token needed
-    try: await s.post(f'https://party.krillion.io/rooms/{code}/act', json={'playerKey': pk, 'action': {'type': 'leave'}}, headers=HDR, timeout=10)
-    except Exception: pass
+async def leave_seat(s, code, pk, tok=None):  # the page's leave without a socket: POST /rooms/<code>/act {type: leave} with the seat's key and guest token
+    # returns True when the server accepts it or the seat is already gone, else the answer it gave
+    try:
+        r = await s.post(f'https://party.krillion.io/rooms/{code}/act', json={'playerKey': pk, 'action': {'type': 'leave'}, 'guestToken': tok}, headers=HDR, timeout=10)
+        d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+        if r.status_code in (200, 404, 410) and d.get('ok') is not False: return True
+        return f'{r.status_code} {str(d.get("error") or d)[:120]}'
+    except Exception as e: return 'error ' + str(e)[:100]
 OURS = {'t': 0.0, 'ids': set()}
 MISSF = H + '30_io/party_misses.tsv'; MISS = {'pos': 0, 't': 0.0, 'd': {}}
 def misses(q):  # answers the game refused as a miss for this category, by any bot of any job; the shared file is reread every 60 s
