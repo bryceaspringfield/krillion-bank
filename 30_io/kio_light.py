@@ -413,7 +413,7 @@ class Bot:
                         log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 # chat as players do (2026-11-09): on joining a lobby, a greeting 2 to 6 s later 61.6% of the time; at the end of a game the
-                # bot reached as one of the last two players, a gg 4.89% of the time; each phrase equally likely
+                # bot reached as one of the last two players, a gg 38.9% of the time; each phrase equally likely
                 if st['phase'] and not st.get('greet_done'):
                     st['greet_done'] = True
                     if st['phase'] == 'lobby' and random.random() < GREET_SHARE: asyncio.get_running_loop().create_task(self.chat(act, st, random.choice(GREETS), 2, 6))
@@ -646,7 +646,7 @@ def plain(a):  # lowercase letters, digits, and spaces only: Pokémon to pokemon
     a = re.sub(r"['.]", '', a); a = re.sub(r'[^a-z0-9 ]+', ' ', a)
     return re.sub(r' +', ' ', a).strip()
 GREET_SHARE, GREETS = 0.616, ['hi', 'hi guys', 'sup', 'hey', 'hello']
-GG_SHARE, GGS = 0.0489, ['ggs', 'gg', 'good game']
+GG_SHARE, GGS = 0.389, ['ggs', 'gg', 'good game']
 LOSE_SHARE = 0.1189  # in regular play a turn is lost at this rate, sending wrong answers other players sent for the category (2026-11-09)
 TG = {'common': (0, 2), 'uncommon': (3, 1), 'rare': (4, 5)}  # plankton and schooler; rare and too clever; deep cut and krillion
 TW = {'common': 0.75, 'uncommon': 0.20, 'rare': 0.05}
