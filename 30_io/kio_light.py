@@ -499,7 +499,8 @@ class Bot:
             if k == 'join': st['all'].add(e.get('playerId')); st['alive'].add(e.get('playerId'))
             if k in ('out', 'leave'): st['alive'].discard(e.get('playerId'))
             if k == 'leave': st['all'].discard(e.get('playerId'))
-            if k in ('leave', 'kick') and e.get('playerId') == me: st['gone'] = True
+            if k in ('leave', 'kick') and e.get('playerId') == me and not st.get('gone'):
+                st['gone'] = True; log(self.name, self.code, 'removed from the room', json.dumps(e)[:300], 'holder was me', st.get('holder') == me, 'last answer', round(time.time() - st.get('last', 0)), 's ago')
             if k in ('pass', 'reject') and m.get('t') != 'snap' and e.get('seq') not in st['seen'] and cat_of(e.get('seq')):
                 ecat = cat_of(e.get('seq')); st['seen'].add(e.get('seq')); st['act'] = time.time()
                 a = e.get('answer') or e.get('text') or ''; who = e.get('from') if k == 'pass' else e.get('playerId'); (st['used'].add(a.lower()) if ecat == st['cat'] else None)
@@ -510,31 +511,44 @@ class Bot:
                 elif who == me:
                     TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': st.get('typed') or a, 'ours': True}, ensure_ascii=False) + '\n'); TF.flush()
     def choose(self, st, me):
-        # with one other player left, or no answer left, a turn of ours sends a word the game refuses: the bot loses the turn instead
-        # of idling, since an idle turn gets the bot kicked from the room (554 rejoins in 50 minutes, 2026-11-09)
-        # seats of ours do not count as opponents: with one real player left, every bot of ours in the room lets its time run out
-        if len(st['alive'] - {me} - ours()) <= 1: return self.dud(st)
-        q = st['cat']; done = TESTED.setdefault(key(q), set())
-        # the name probes (TESTS) are off since 2026-11-09: each sent a word no category accepts, in view of the room
-        tests = []
+        # a bot holding the turn never goes quiet (2026-11-09 21:00 ET: 447 rejoins in 30 minutes answered 'You are banned from this
+        # room', each after a bot sent one refused word, or a junk word to lose a one-on-one, and then nothing until its time ran out):
+        # it plays every turn, with the category's own answers, then answers of the most similar categories, then common nouns, one
+        # about every 3 s, until the turn ends
+        q = st['cat']
         k, sc = M.best(q, 0.75)
         llm = []
         try: llm = json.load(open(LLMF)).get(key(q), [])
         except Exception: pass
         # answers the game accepted for this category first, the least common first ('the worst answer it knows'), then the language
-        # model's guesses in its own order, most likely first; bank answers of a merely similar category (match under 0.9) are left out,
-        # and every answer any bot was refused for this category (party_misses.tsv) is skipped (2026-11-09: bots repeated refused answers,
-        # and the reversed model list sent its weakest guesses first, e.g. Saba for a country bordering France)
+        # model's guesses in its own order, most likely first; bank answers of a merely similar category (match under 0.9) come only after
+        # those, and every answer any bot was refused for this category (party_misses.tsv) is skipped (2026-11-09: bots repeated refused
+        # answers, and the reversed model list sent its weakest guesses first, e.g. Saba for a country bordering France)
         bank = list(reversed(L[k][1])) if k and sc >= 0.9 else []
         # spellings of one answer count once: lower case without spaces, punctuation, or a leading 'the' (Ping pong, Ping-pong, pingpong)
-        gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}; c, seen_ = [], set()
-        for a in tests + bank + llm:
+        gone = {norm(x) for x in st['used'] | st['tried'] | misses(q)}
+        for a in bank + llm:
             n_ = norm(a)
-            if n_ and n_ not in gone and n_ not in seen_: seen_.add(n_); c.append(a)
-        return c[0] if c else self.dud(st)
-    def dud(self, st):  # one a turn
-        if st.get('dud'): return None
-        st['dud'] = True; return 'zq' + ''.join(random.choice('xvkqj') for _ in range(5))
+            if n_ and n_ not in gone: return a
+        if time.time() - st['last'] < 3: return None  # the guesses below go out about every 3 s
+        if st.get('sim_q') != q: st['sim_q'], st['sim'] = q, similar_answers(q)
+        for a in st['sim'] + random.sample(NOUNS, min(40, len(NOUNS))):
+            n_ = norm(a)
+            if n_ and n_ not in gone: return a
+        return None
+
+def similar_answers(q, n=6):
+    # the common answers (plankton first) of the n bank categories sharing the most words with q, a letter or number prompt only with
+    # categories naming the same letter or number
+    from k_match import words, tag
+    qw = words(q); T = getattr(M, 'T', None); t = tag(q)
+    cands = set().union(*[M.idx.get(x, set()) for x in qw]) if qw else set()
+    if T is not None: cands = {kk for kk in cands if T.get(kk) == t}
+    ranked = sorted(cands, key=lambda kk: -len(qw & M.W[kk]) / max(1, len(qw | M.W[kk])))[:n]
+    out = []
+    for kk in ranked:
+        if kk in L: out += list(reversed(L[kk][1]))[:20]
+    return out
 
 BOTS = []
 STATUS = H + '30_io/status/'; os.makedirs(STATUS, exist_ok=True); os.chmod(STATUS, 0o700)
