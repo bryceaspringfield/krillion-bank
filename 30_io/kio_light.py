@@ -400,7 +400,7 @@ class Bot:
                     if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
-                    elif (quiet and not st.get('queue') and not (host and len(ids) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
+                    elif (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
                         log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else:
