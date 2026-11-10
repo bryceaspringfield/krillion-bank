@@ -56,7 +56,7 @@ def seats():
 import threading
 LIST = {'rooms': None}; SEEN = {}  # room code -> (time of the read naming it, its fields)
 # 4 readers of the room list, started 10 s apart (each whole read takes about 37 s over 40 pages), so a room's fields are about 10 s
-# old where one reader left them up to 60 s old (2026-11-09: lobbies fill within seconds); a room no read named for 75 s has ended
+# old where one reader left them up to 60 s old (2026-11-09: lobbies fill within seconds); a room no read started in the last 45 s named has ended (2026-11-09: at 75 s, 117 of 268 one-player rooms shown had left the list)
 def lister(delay):
     time.sleep(delay)
     while time.time() < END:
@@ -66,7 +66,7 @@ def lister(delay):
             if rs is not None:
                 for x in rs:
                     if x['code'] not in SEEN or SEEN[x['code']][0] < t0: SEEN[x['code']] = (t0, x)
-                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 75]: SEEN.pop(c, None)
+                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 45]: SEEN.pop(c, None)
                 LIST['rooms'] = [x for _, x in list(SEEN.values())]
         except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
         time.sleep(max(1, 40 - (time.time() - t0)))
