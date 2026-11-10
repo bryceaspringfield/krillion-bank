@@ -117,9 +117,13 @@ FULL = {}  # room code -> time a join found it full; every job's bots skip it fo
 # (2026-11-09 16:26-16:41 ET: 3,521 full refusals against 349 joins, up to 24 on one room); read with the room list every 20 s
 FD = H + '30_io/full/'; os.makedirs(FD, exist_ok=True)
 RJ = H + '30_io/rejoin/'; os.makedirs(RJ, exist_ok=True)
-def mark_full(code):
-    FULL[code] = time.time()
-    try: open(FD + code, 'w').close()
+def mark_full(code, skip=600):
+    # every bot skips the room for skip seconds (600 for a full room); a lobby left for having too few players is skipped 60 s, since
+    # its count changes within a minute, and a 10-minute skip had shut bots out of most lobbies (2026-11-09 20:00 ET: 234 rooms skipped,
+    # 85 lobbies open to a join)
+    t = time.time() - (600 - skip); FULL[code] = max(FULL.get(code, 0), t) if skip == 600 else t
+    try:
+        open(FD + code, 'w').close(); os.utime(FD + code, (t, t))
     except OSError: pass
 def read_full():
     now = time.time()
@@ -388,7 +392,7 @@ class Bot:
                 if st['phase']:
                     if st.get('conn', set()) - {me}: st.pop('alone_t', None)
                     elif time.time() - st.setdefault('alone_t', time.time()) >= (5 if st['phase'] == 'round' else 0):  # at once; 5 s in a round, for a brief reconnect
-                        log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code); unclaim(self.code, self.who)
+                        log(self.name, self.code, 'only player in the room; another room'); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 if st['phase'] == 'lobby':
                     now = time.time(); st.setdefault('lobby_t', now); ids = frozenset(st['all'])
@@ -401,7 +405,7 @@ class Bot:
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                     elif (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
-                        log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code); unclaim(self.code, self.who)
+                        log(self.name, self.code, 'no one joined for a minute with', len(ids), 'players', 'as host' if host else ''); mark_full(self.code, 60); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
                 else:
                     for k_ in ('lobby_t', 'join_t', 'seen_ids'): st.pop(k_, None)

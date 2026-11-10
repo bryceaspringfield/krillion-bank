@@ -12,9 +12,14 @@ HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party'}
 END = float(os.environ['DEADLINE']) if os.environ.get('DEADLINE') else time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
 
 def rooms():
+    # one kept connection a reader: a new TLS connection for each of about 27 pages made a whole read take about 37 s, where one
+    # session reads it in about 4 s (2026-11-09 20:00 ET: 1,349 rooms in 3.6 s)
+    import threading as _t
+    tl = globals().setdefault('_TLS', _t.local())
+    if not hasattr(tl, 's'): tl.s = requests.Session(impersonate='chrome')
     out, cur = [], None
     for _ in range(400):
-        r = requests.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, impersonate='chrome', timeout=20)
+        r = tl.s.get('https://party.krillion.io/rooms' + (f'?cursor={cur}' if cur else ''), headers=HDR, timeout=20)
         if r.status_code != 200: return None
         d = r.json(); out += d.get('rooms', []); cur = d.get('nextCursor')
         if not cur: break
@@ -50,13 +55,12 @@ def seats():
                 out.append((code, nm, None, jid, None))
     return out
 
-# the room list is read in a thread of its own, about every 60 s (a whole read takes about 37 s), while views go out every 20 s;
-# a whole read misses about a fifth of live rooms (the list changes during its 40 pages), so a room seen in either of the last two
-# reads counts, with the newer read's fields
+# the room list is read in threads of their own while views go out every 5 s; a whole read misses some live rooms (the list changes
+# during its pages), so a room seen in any read of the last 20 s counts, with the newest read's fields
 import threading
 LIST = {'rooms': None}; SEEN = {}  # room code -> (time of the read naming it, its fields)
-# 4 readers of the room list, started 10 s apart (each whole read takes about 37 s over 40 pages), so a room's fields are about 10 s
-# old where one reader left them up to 60 s old (2026-11-09: lobbies fill within seconds); a room no read started in the last 45 s named has ended (2026-11-09: at 75 s, 117 of 268 one-player rooms shown had left the list)
+# 2 readers of the room list, started 4 s apart, each reading the whole list (about 4 s on one kept connection) every 8 s, so a
+# room's fields are about 4 s old; a room no read started in the last 20 s named has ended (2026-11-09)
 def lister(delay):
     time.sleep(delay)
     while time.time() < END:
@@ -66,10 +70,10 @@ def lister(delay):
             if rs is not None:
                 for x in rs:
                     if x['code'] not in SEEN or SEEN[x['code']][0] < t0: SEEN[x['code']] = (t0, x)
-                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 45]: SEEN.pop(c, None)
+                for c in [c for c, (t, _) in list(SEEN.items()) if time.time() - t > 20]: SEEN.pop(c, None)
                 LIST['rooms'] = [x for _, x in list(SEEN.values())]
         except Exception as e: print(time.strftime('%H:%M:%S'), 'list error', str(e)[:200], flush=True)
-        time.sleep(max(1, 40 - (time.time() - t0)))
+        time.sleep(max(1, 8 - (time.time() - t0)))
 VIEWS = {}
 def build():
     rs = LIST['rooms']
@@ -102,7 +106,7 @@ def setup():
         git('config', 'user.name', 'Bryce Springfield'); git('config', 'user.email', 'bryceaspringfield@users.noreply.github.com')
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
-for _d in (0, 10, 20, 30): threading.Thread(target=lister, args=(_d,), daemon=True).start()
+for _d in (0, 4): threading.Thread(target=lister, args=(_d,), daemon=True).start()
 # the public bank page (10_quizlet/k_publish.sh: rebuilds site/index.html and pushes it on a change) every 30 minutes; it had run
 # only by hand, last at 15:23 ET on 2026-11-09
 def publisher():
