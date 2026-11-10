@@ -402,7 +402,9 @@ class Bot:
                     host = st.get('host') == me and not st.get('queue'); nr = len(st.get('ready', ()))
                     # a lobby of 1 or 2 connected players (the bot counted) is left 5 s after the last join, a larger one after 60 s (2026-11-09)
                     quiet = now - st['join_t'] > (5 if len(st.get('conn', ids)) <= 2 else 60)
-                    if host and nr >= 3 and len(ids) >= 3 and (quiet or nr >= (st.get('maxp') or 99)):
+                    # a host bot starts 15 s after the last join with 3 or more ready players: a minute's wait after each join kept players
+                    # waiting until they left (2026-11-09 20:48-20:49 ET: VTJD, 4 players in, a join restarted the minute, 2 left)
+                    if host and nr >= 3 and len(ids) >= 3 and (now - st['join_t'] > 15 or nr >= (st.get('maxp') or 99)):
                         if now - st.get('start_t', 0) > 15:
                             st['start_t'] = now; await act({'type': 'start'}); log(self.name, self.code, 'woke the puffer with', nr, 'ready')
                     elif (quiet and not st.get('queue') and not (host and len(st.get('conn', ids)) >= 3) and now - st.get('start_t', 0) > 20) or now - st['lobby_t'] > 180:
@@ -416,7 +418,7 @@ class Bot:
                     if want and want != st['maxp']:
                         st['seats_t'] = time.time(); await act({'type': 'settings', 'settings': {'maxPlayers': want}}); log(self.name, self.code, 'seats', st['maxp'], 'to', want)
                 if time.time() - st.get('said', 0) > 30:
-                    st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
+                    st['said'] = time.time(); log(self.name, self.code, 'phase', st['phase'], 'game', st['game'], 'ready', len(st.get('ready', ())), 'connected', len(st.get('conn', ())), 'others in', len(st['alive'] - {me}), 'me in', me in st['alive'], 'holder is me', st['holder'] == me, 'category', (st['cat'] or '')[:40])
         finally:
             self.seat = None; pt.cancel(); rt.cancel()
             try: await ws.close()
