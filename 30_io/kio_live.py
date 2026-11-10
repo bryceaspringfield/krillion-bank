@@ -166,8 +166,15 @@ for _d in (0, 4): threading.Thread(target=lister, args=(_d,), daemon=True).start
 def publisher():
     while time.time() < END:
         try:
-            r = subprocess.run(['bash', H + '10_quizlet/k_publish.sh'], capture_output=True, text=True, timeout=1500)
-            print(time.strftime('%H:%M:%S'), 'bank page', (r.stdout.strip().splitlines() or [''])[-1][:120], r.stderr.strip()[-200:], flush=True)
+            # a job of its own (1 core, 7 GB, 30 minutes: the build's measured peak 5.8 GB and 13 minutes), since run here on the pool's
+            # 4 busy cores it passed the 25-minute timeout in 8 of 10 hours on 2026-11-10 and held the publish lock while it ran
+            q = subprocess.run(['squeue', '-u', 'baspring', '-h', '-n', 'kbank_publish', '-o', '%i'], capture_output=True, text=True).stdout.split()
+            if q: print(time.strftime('%H:%M:%S'), 'bank page job', q[0], 'still queued or running', flush=True)
+            else:
+                r = subprocess.run(['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable', '--job-name=kbank_publish', '--cpus-per-task=1',
+                                    '--mem=7G', '--time=00:30:00', '--constraint=rocky8', '-o', H + '99_overall/output/logs/kbank_publish_%j.log',
+                                    H + '10_quizlet/k_publish.sh'], capture_output=True, text=True, timeout=300)
+                print(time.strftime('%H:%M:%S'), 'bank page job', (r.stdout.strip().splitlines() or [''])[-1][:40], r.stderr.strip()[-160:], flush=True)
         except Exception as e: print(time.strftime('%H:%M:%S'), 'bank page error', str(e)[:200], flush=True)
         time.sleep(1800)
 threading.Thread(target=publisher, daemon=True).start()
