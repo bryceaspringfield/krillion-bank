@@ -139,6 +139,13 @@ async def rooms_cached(s, age=20):
     async with RL['lock']:
         if time.time() - RL['t'] > age: RL['rooms'], RL['whole'] = await rooms(s); RL['t'] = time.time(); read_full()
     return RL['rooms']
+def rooms_now(s, age=20):
+    # the play loop never waits for a room list: a whole read takes about 37 s under the process's one lock, and a bot whose turn came
+    # during that wait sent nothing and was kicked for idling (2026-11-09 19:44 ET: potential in GHWL); this returns the list held and
+    # starts a refresh in the background when the list is older than age
+    if time.time() - RL['t'] > age and not (RL.get('task') and not RL['task'].done()):
+        RL['task'] = asyncio.get_running_loop().create_task(rooms_cached(s, age))
+    return RL['rooms']
 async def rooms(s):
     # every page to the list's end (50 rooms a page): a 30-page cap read 1,500 of about 2,000 rooms, and bots left the rest as ended
     # (2026-11-09 14:46-15:01 ET: 1,364 exits); the second value says whether the whole list was read
@@ -340,7 +347,7 @@ class Bot:
                 # a room with no answer in 10 minutes: stay while the list shows it running with another player; else take a new
                 # guest (a guest sits in one lobby at a time) and another room
                 if time.time() - st['act'] > 600:
-                    rs = await rooms_cached(self.s); x = next((x for x in rs if x['code'] == self.code), None)
+                    rs = rooms_now(self.s); x = next((x for x in rs if x['code'] == self.code), None)
                     if (x and x.get('phase') != 'over' and x['players'] >= 2) or (not x and not RL.get('whole')): st['act'] = time.time(); continue
                     if not x:  # the room is gone, which frees the guest for another room
                         log(self.name, self.code, 'quiet and gone; another room')
@@ -353,9 +360,11 @@ class Bot:
                 # whole read (37 s, 40 pages over a changing list) misses about a fifth of live rooms (2026-11-09 16:00 ET: 291 of 1,431),
                 # and a rule of 2 misses alone sent bots out of 1,428 rooms in 15 minutes
                 if time.time() - st.get('seen_t', 0) > 30:
-                    st['seen_t'] = time.time(); rs = await rooms_cached(self.s)
-                    if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
-                    else: st['missing'] = 0
+                    st['seen_t'] = time.time(); rs = rooms_now(self.s)
+                    if RL['t'] != st.get('seen_rt'):  # each list read counts once
+                        st['seen_rt'] = RL['t']
+                        if rs and RL.get('whole') and self.code not in {x['code'] for x in rs}: st['missing'] = st.get('missing', 0) + 1
+                        else: st['missing'] = 0
                     if st['missing'] >= 4 and time.time() - st.get('rx', time.time()) > 90:
                         log(self.name, self.code, 'gone from the room list; another room'); unclaim(self.code, self.who)
                         self.code = None; self.pk = None; break
