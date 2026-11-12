@@ -2,6 +2,9 @@
 #SBATCH -J krill_refresh
 #SBATCH -c 2 --mem=8G -t 12:00:00 --constraint=rocky8
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/refresh_%j.log
+#SBATCH --signal=B:USR1@300
+# 5 minutes before the limit: stop the pass, queue the successor, and end COMPLETED (a pass run past the limit timed out on 2026-11-10)
+trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --dependency=singleton k_refresh.sbatch; exit 0' USR1
 # Every 5 minutes: rebuilds krillion_bank.html; every hour, io/io_pull.py adds krillion.io's free answer sheets (today's daily), io/io_daily.py plays the day's daily dive once, and k_publish.sh pushes
 # the public page to https://bryceaspringfield.github.io/krillion-bank/. Nothing runs on the Mint.
 # Twenty minutes before the 12-hour limit the job submits its successor and exits 0, since a loop killed at the limit ended as a
@@ -11,9 +14,9 @@ cd /home/baspring/projects/independent/krillion/10_quizlet
 end=$(( $(date +%s) + 12*3600 - 1200 )); i=0  # an hourly pass takes up to 6 min, so the loop stops 20 min before the limit
 while [ "$(date +%s)" -lt "$end" ]; do
   python3 k_browse.py | tail -1  # endless/answers.json stays as built: playdaily.org data, collected no more since 2026-11-07
-  [ $((i % 12)) -eq 0 ] && { (cd ../30_io && /home/baspring/.conda/envs/followup/bin/python io_pull.py | tail -1 && PROFILE_HOME=1 xvfb-run -a -s "-screen 0 1920x1080x24" /home/baspring/.conda/envs/browser/bin/python io_daily.py 2>&1 | grep -a "already played\|SCORE" -A1 | tail -2); flock -n .temp/validate.lock timeout 40m /home/baspring/.conda/envs/followup/bin/python k_validate.py | tail -1; python3 k_browse.py | tail -1; bash k_publish.sh; }; i=$((i + 1))
+  [ $((i % 12)) -eq 0 ] && { ( (cd ../30_io && /home/baspring/.conda/envs/followup/bin/python io_pull.py | tail -1 && PROFILE_HOME=1 xvfb-run -a -s "-screen 0 1920x1080x24" /home/baspring/.conda/envs/browser/bin/python io_daily.py 2>&1 | grep -a "already played\|SCORE" -A1 | tail -2); flock -n .temp/validate.lock timeout 40m /home/baspring/.conda/envs/followup/bin/python k_validate.py | tail -1; python3 k_browse.py | tail -1; bash k_publish.sh; ) & PASS=$!; wait $PASS; }; i=$((i + 1))
   echo "$(date +%H:%M) answers $(cat ../40_multi/answers.jsonl ../40_multi/mint_reveals.jsonl 2>/dev/null | wc -l)"
   [ $(( $(date +%s) + 300 )) -lt "$end" ] || break  # job 28238312 slept past the limit after a pass begun 1 s before end
-  sleep 300
+  sleep 300 & wait $!
 done
 bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --dependency=singleton k_refresh.sbatch
