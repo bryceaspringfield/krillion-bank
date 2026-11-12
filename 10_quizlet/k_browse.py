@@ -36,11 +36,18 @@ byid = dict(zip(bank, rows)); bykey = {key(r['q']): r for r in rows}
 sys.path.insert(0, D); from k_match import Matcher
 MATCH = Matcher([r['q'] for r in rows])
 for r in rows: r['alt'] = []
+# each card's answers indexed by lower case, built once and kept current on append: a rebuild per answer took the build past 30 minutes
+# on cards of 41,279 answers (2026-11-12)
+IDX = {}
+def idx(r, f):
+    k_ = (id(r['a' if f == 'a' else 'io']), f)
+    if k_ not in IDX: IDX[k_] = {a[1].lower(): a for a in r[f]}
+    return IDX[k_]
 def add(r, ans, t):
     if ans.lower() == "kirk's hairy assfish": ans = "Kirk's Hairy Assfish"  # one spelling of the test answer on the page
-    have = {a[1].lower(): a for a in r['a']}
+    have = idx(r, 'a')
     a = have.get(ans.lower())
-    if a is None: r['a'].append([t, ans])
+    if a is None: r['a'].append([t, ans]); have[ans.lower()] = r['a'][-1]
     elif a[0] == 6 and t != 6: a[0] = t
 # an answer the game autocorrected also counts as typed: the typed form joins the tier of the game's spelling. Test results saved
 # before 2026-11-07 kept only the game's spelling; their typed form is the test answer spelled the same in letters and digits.
@@ -101,13 +108,13 @@ for l in (open(D + '../40_multi/modes_answers.jsonl') if os.path.exists(D + '../
 # krillion.io's answer sheets (io/io_pull.py) and Puffer Party answers (io/io_party.py) join the card of the same prompt (row_for); an
 # answer only krillion.io accepts is marked io, since that site judges answers apart from playdaily.org
 def add_io(r, ans, t):
-    have = {a[1].lower(): a for a in r['a']}
+    have = idx(r, 'a')
     a = have.get(ans.lower())
-    if a is None: r['a'].append([t, ans, 'io'])
+    if a is None: r['a'].append([t, ans, 'io']); have[ans.lower()] = r['a'][-1]
     elif a[0] == 6 and t != 6: a[0] = t
     # krillion.io's own answers and tiers, kept apart for the krillion.io-only bank (IO_ONLY)
-    io = {x[1].lower(): x for x in r.setdefault('io', [])}; b = io.get(ans.lower())
-    if b is None: r['io'].append([t, ans])
+    r.setdefault('io', []); io = idx(r, 'io'); b = io.get(ans.lower())
+    if b is None: r['io'].append([t, ans]); io[ans.lower()] = r['io'][-1]
     elif b[0] == 6 and t != 6: b[0] = t
 IOK = {'daily': 'Daily dive', 'unlimited': 'Unlimited', 'geography': 'Geography pack', 'lexicon': 'Lexicon pack', 'movies': 'Movies pack', 'sports': 'Sports pack'}
 nio = 0
@@ -124,7 +131,7 @@ npy = 0
 # 19:00 ET, and not filed at a category change), in their most common spelling; a refused answer only when filed by event
 sys.path.insert(0, D + '../30_io'); from io_common import party_good, key as io_key
 PG = party_good()
-for l in [x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in open(f, errors='replace')]:
+for l in (x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in open(f, errors='replace')):  # streamed: 4.5 GB on 2026-11-12
     try: v = json.loads(l)
     except ValueError: continue
     if not v.get('category') or v.get('tier') not in TI or not v.get('answer'): continue
@@ -163,6 +170,7 @@ def unmask_rows():
             else: dropped += 1
         r['a'] = keep
     return fixed, dropped
+IDX.clear()  # the indexes end here: unmask_rows() and later steps replace the answer lists
 nfix, ndrop = unmask_rows()
 # Puffer Party rounds: one a room, category, and hour
 for r in rows:
