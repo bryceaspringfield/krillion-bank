@@ -20,8 +20,8 @@ with sync_playwright() as pw:
             # the page asks for the check only on a join: render Turnstile with the site key the token route names, and post its answer
             p.wait_for_timeout(2500)
             p.evaluate("""async () => {
-              const r = await fetch('/api/party/token'); if (r.ok) return 'already'; const d = await r.json(); window.__kr_site = d.siteKey;
-              if (!window.turnstile) await new Promise(res => { const s = document.createElement('script'); s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; s.onload = res; document.head.appendChild(s); });
+              const r = await fetch('/api/party/token', {signal: AbortSignal.timeout(20000)}); if (r.ok) return 'already'; const d = await r.json(); window.__kr_site = d.siteKey;
+              if (!window.turnstile) await Promise.race([new Promise((_, no) => setTimeout(() => no(new Error('turnstile script 20 s')), 20000)), new Promise(res => { const s = document.createElement('script'); s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js'; s.onload = res; document.head.appendChild(s); })]);
               const div = document.createElement('div'); div.id = 'kr_ts'; document.body.prepend(div);
               window.turnstile.render(div, {sitekey: d.siteKey, action: 'puffer_join', cData: d.guestId, callback: async tok => {
                 const q = await fetch('/api/party/token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({captchaToken: tok})});
