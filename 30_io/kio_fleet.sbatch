@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH -J krill_fleet
-#SBATCH -c 1 --mem=2G -t 03:00:00 --constraint=rocky8
+#SBATCH -c 1 --mem=3G -t 03:00:00 --constraint=rocky8
+# 3G: 30 bots peaked at 1.7 to 2.1 GB on 2G (six of twelve runs at the cap, 2026-11-11 and 12), and krill_fleet_24201 died of memory 36 s in
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kio_fleet_%j.log
 # One egress's share of the light Puffer Party fleet: K light bots (kio_light.py, numbers FIRST on) through EGRESS, taking guests
 # from the shared spool that kio_mint.sbatch fills on a cluster address (Turnstile fails behind VPN addresses; guests work anywhere), the bots ramping up on the AR(1) path of kio_light.py (about 38 minutes to 95% of K).
@@ -44,7 +45,7 @@ if [ "$EGRESS" = direct ] && [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]
   [[ "$REQUIRE" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && PIN=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null)
   if [ -n "$PIN" ]; then X=; else X="--exclude=${EXCL//:/,}"; fi
   export PIN EXCL; echo "$(hostname -s) is $ADDR; resubmitting with ${PIN:-$X}"
-  sbatch --parsable $PIN ${PIN:+--comment=$REQUIRE} $X -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=direct,REQUIRE=$REQUIRE,K=${K:-24},FIRST=${FIRST:-1001} -J $SLURM_JOB_NAME /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch; exit 0; fi
+  sbatch --parsable $PIN ${PIN:+--comment=$REQUIRE} $X -t 03:00:00 -c 1 --mem=3G --export=ALL,EGRESS=direct,REQUIRE=$REQUIRE,K=${K:-24},FIRST=${FIRST:-1001} -J $SLURM_JOB_NAME /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch; exit 0; fi
 if [ -n "${REQUIRE:-}" ] && [[ "$ADDR" != $REQUIRE* ]]; then echo "address $ADDR lacks $REQUIRE; stopping"; kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }; exit 0; fi
 export PROXY ADDR
 # a hard stop 7 minutes before the limit, since a bot hung past HOURS let Slurm kill the job before it named its successor (saas5 and saas9, Nov 8)
@@ -66,13 +67,20 @@ wait $BOTPID; wait $BOTPID 2>/dev/null
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
 # in a pool job (kio_pool.py, POOL=1) the pool restarts the group, so no successor is submitted
 [ -n "${POOL:-}" ] && exit 0
+# a direct job's successor takes its address through the egress gateway's relay on that address, which holds a node of it already, and
+# goes to every partition autosub admits: 18.13.54.83's nodes are all in mit_normal, where the pinned successor krill_fleet_24201 waited
+# over an hour (2026-11-12)
+if [ "$EGRESS" = direct ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  GW=$(awk -F'\t' -v a="$REQUIRE" '$3 == a && $6 == 1 {print $1}' $HOME/.cache/wb_broker/egresses.d/* 2>/dev/null | grep -vxFf <(sed 's/#.*//; s/[[:space:]]//g; /^$/d' scale_block.txt 2>/dev/null) | head -1)
+  [ -n "$GW" ] && { EGRESS=gw:$GW; PIN=; export PIN; }
+fi
 # PIN (e.g. "-p mit_data_transfer -w dtn001"; passed in the environment, since a pin holds commas) keeps a direct job's successor on the same node, and so the same cluster address
 # the pin is recomputed for the address at each resubmit, since an inherited one-node pin (-w node3312) waited 90 min for its node (Nov 9)
 if [ -n "${PIN:-}" ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then NEW=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null); [ -n "$NEW" ] && PIN=$NEW; export PIN; fi
 # the address in --comment marks the job pinned, since saas_pro 0000_62 otherwise widens a pending job past 2 minutes onto partitions of other addresses (Nov 9)
 if [ -n "${PIN:-}" ]; then SUB="sbatch --parsable $PIN${REQUIRE:+ --comment=$REQUIRE}"; else SUB="bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue"; fi
 # retried for 20 minutes while the per-user submit cap refuses it (dtn001 and dtn002 chains ended on QOSMaxSubmitJobPerUserLimit, Nov 8)
-for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=2G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
+for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=3G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
 # the body is one { } group, which bash reads whole before running it: a running copy reads a plain script from its byte offset, so an
 # edit above the wait made 74 pool groups rerun the bots after SIGTERM with their wireproxy or tailscaled dead (2026-11-09 16:42-17:15 ET)
 }

@@ -29,7 +29,7 @@ def add(eg, k, first, phi, req=''):
         slot = min(POOLS, key=lambda s: sum(p[1] == s for p in GROWS))
         with open(GROUPS, 'a') as f: f.write(f'g{first}\t{slot}\t{eg}\t{k}\t{first}\t{phi}\t0\t{req}\n')
         GROWS.append([f'g{first}', slot, eg, str(k), str(first), str(phi), '0', req]); return f'pool {slot}'
-    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=2G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={k},FIRST={first},PHI={phi}',
+    r = subprocess.run(AUTOSUB + ['-t', '03:00:00', '-c', '1', '--mem=3G', f'--export=ALL,EGRESS={eg},REQUIRE={req},PIN=,K={k},FIRST={first},PHI={phi}',
                         '-J', f'krill_fleet_{first}', '--dependency=singleton', H + '30_io/kio_fleet.sbatch'], capture_output=True, text=True)
     return (r.stdout.strip().splitlines() or [''])[-1]
 used, firsts = set(), set()
@@ -50,6 +50,31 @@ for jid, name, state in fleet:
 # gateway names the scaler skips (30_io/scale_block.txt): mint_mit, whose proxy passed the address check and then aborted all 299 room
 # connections of job 28464422 (Proxy CONNECT aborted, 2026-11-09)
 BLOCK = {l.split('#')[0].strip() for l in open(H + '30_io/scale_block.txt') if l.split('#')[0].strip()} if os.path.exists(H + '30_io/scale_block.txt') else set()
+# a group on a gateway egress the gateway no longer lists (its relay restarted on another node, under that node's name) keeps the dead
+# proxy and joins no room (g25701 on nat_node3304: 0 of 30 bots in rooms, 2026-11-12); it moves to a listed egress of the address its log names
+LISTED = {}
+for f in glob.glob(os.path.expanduser('~/.cache/wb_broker/egresses.d/*')):
+    for line in open(f, errors='replace'):
+        p = line.rstrip('\n').split('\t')
+        if len(p) >= 6: LISTED[p[0]] = (p[2], p[5])
+moved = {}
+for p in GROWS:
+    if not p[2].startswith('gw:') or p[2][3:] in LISTED or p[1] not in POOLS: continue
+    try:
+        with open(LOGS + f'kio_fleet_{POOLS[p[1]]}_{p[0]}.log', errors='replace') as f:
+            m = re.search(r' egress (\S+) .* address (\S+)', f.read(4000))
+    except OSError: m = None
+    to = m and next((n for n, (a, ok) in sorted(LISTED.items()) if a == m.group(2) and ok == '1' and n not in BLOCK), None)
+    if to: moved[p[0]] = 'gw:' + to
+if moved:
+    rows = open(GROUPS).read().split('\n')
+    for i, line in enumerate(rows):
+        q = line.split('\t')
+        if q[0] in moved and len(q) > 2:
+            log('group', q[0], 'moves from', q[2], 'to', moved[q[0]]); q[2] = moved[q[0]]; rows[i] = '\t'.join(q)
+    with open(GROUPS + '.tmp', 'w') as f: f.write('\n'.join(rows))
+    os.replace(GROUPS + '.tmp', GROUPS)
+    used.update(moved.values())
 nxt = max([f for f in firsts if f >= 6001] + [5901]) + 100
 for f in glob.glob(os.path.expanduser('~/.cache/wb_broker/egresses.d/*')):
     for line in open(f, errors='replace'):
