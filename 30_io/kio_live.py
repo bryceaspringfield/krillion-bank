@@ -168,13 +168,14 @@ def publisher():
         try:
             # a job of its own (1 core, 30 minutes), since run here on the pool's 4 busy cores it passed the 25-minute timeout in 8 of 10 hours
             # on 2026-11-10 and held the publish lock while it ran; its memory is k_publish.sh's own measured need, since a 7 GB job handed the
-            # build to an 18 GB one and each publish waited for two nodes (28844089 then 28844574: 6 and 11 minutes, 2026-11-12)
+            # build to an 18 GB one and each publish waited for two nodes (28844089 then 28844574: 6 and 11 minutes, 2026-11-12); --requeue
+            # admits mit_preemptable, since 12 publishes waited 1 to 10 minutes on the other partitions (28893376 to 28916747, 2026-11-12)
             try: mem = max(7168, int(open(H + '.temp/k_publish_need_mb').read().split()[0]))
             except (OSError, ValueError, IndexError): mem = 16384
             q = subprocess.run(['squeue', '-u', 'baspring', '-h', '-n', 'kbank_publish', '-o', '%i'], capture_output=True, text=True).stdout.split()
             if q: print(time.strftime('%H:%M:%S'), 'bank page job', q[0], 'still queued or running', flush=True)
             else:
-                r = subprocess.run(['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable', '--job-name=kbank_publish', '--cpus-per-task=1',
+                r = subprocess.run(['bash', '/home/baspring/.claude/skills/efficiency/autosub.sh', '--parsable', '--job-name=kbank_publish', '--cpus-per-task=1', '--requeue',
                                     f'--mem={mem}M', '--time=00:30:00', '--constraint=rocky8', '-o', H + '99_overall/output/logs/kbank_publish_%j.log',
                                     H + '10_quizlet/k_publish.sh'], capture_output=True, text=True, timeout=300)
                 print(time.strftime('%H:%M:%S'), 'bank page job', (r.stdout.strip().splitlines() or [''])[-1][:40], r.stderr.strip()[-160:], flush=True)
