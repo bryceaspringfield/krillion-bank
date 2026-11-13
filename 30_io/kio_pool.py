@@ -80,7 +80,10 @@ while True:
     # 5 minutes to seat its bots again (2026-11-09: ten edits in an hour kept the fleet restarting, 98 bots seated at 20:00 ET)
     if old and now - last_roll > 20 and now - newest > 600: stop(old[0], 'new code'); last_roll = now
     if W[0] is not None and W[0].poll() is not None: log('writer ended; restarting'); W[0] = writer()
-    # a newer pool of this slot (its successor, queued to begin 47 hours in) takes over: this one ends and its groups leave their seats
-    q = subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-t', 'R', '-n', f'krill_pool_{SLOT}', '-o', '%i'], capture_output=True, text=True).stdout.split()
-    if any(int(j) > int(JOB) for j in q if j.isdigit()): shutdown()
+    # a pool of this slot started later (its successor, queued to begin 47 hours in, or a replacement given more memory) takes over: this
+    # one ends and its groups leave their seats; the start time decides, since a replacement has a higher job id than the successor
+    q = subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-t', 'R', '-n', f'krill_pool_{SLOT}', '-o', '%S %i'], capture_output=True, text=True).stdout.split('\n')
+    runs = [(s, int(j)) for s, _, j in (l.partition(' ') for l in q) if j.isdigit()]
+    me = next((r for r in runs if r[1] == int(JOB)), None)
+    if me and any(r > me for r in runs): shutdown()
     time.sleep(10)
