@@ -13,6 +13,10 @@ CORES=1
 SPOOL=$PWD/guest_spool BUF=${BUF:-40} PACE=${PACE:-6} HOURS=2.85 xvfb-run -a timeout -k 30 173m /home/baspring/.conda/envs/browser/bin/python -u kio_mint.py
 # the successor's submission retries: on 2026-11-10 at 02:25 ET 13 minters on node1327 ended together with exit 1, empty logs, and no
 # successor, as the node's /home briefly failed at their last line; a minter whose successor never submits ends its chain for good
+# a minter ends its chain while the spool holds SPOOL_MAX guests or more (2026-11-13: 7,236 guests, about 61 minters busy a median 0.18 of
+# their cores); kio_scale.py starts minters again once the spool falls under 100
+SPOOL_MAX=${SPOOL_MAX:-2000}
+if [ "$(ls $PWD/guest_spool | wc -l)" -ge "$SPOOL_MAX" ]; then echo "$(date +%T) spool holds $SPOOL_MAX or more guests; no successor"; exit 0; fi
 for try in 1 2 3 4 5 6 7 8 9 10; do
     bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable -t 03:00:00 -c $CORES --mem=4G --export=ALL -J ${SLURM_JOB_NAME:-krill_mint} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_mint.sbatch && break
     echo "$(date +%T) successor submission failed (try $try)" >&2; sleep 30
