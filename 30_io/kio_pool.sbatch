@@ -3,6 +3,7 @@
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kio_pool_%x_%j.log
 # A pool of fleet groups (kio_pool.py), named krill_pool_a or krill_pool_b (POOL_SLOT from the name). It queues its successor to begin
 # 47 hours in, which takes over its groups when it starts. Sized from 3-hour fleet jobs: 0.4 to 1.2 GB and about 2% of a core each.
+[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
 cd /home/baspring/projects/independent/krillion/30_io
 export POOL_SLOT=${SLURM_JOB_NAME##*_}
 # memory follows the slot's group count: 1.2 GB a group plus 6 GB for the pool, the page writer, and the egress helpers (2026-11-13:

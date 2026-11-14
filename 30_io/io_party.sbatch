@@ -4,6 +4,7 @@
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/io_party_%j.log
 # Plays Puffer Party on krillion.io (io_party.py, bot number N, room size SIZE, Rated and Quick Play in turn; up to 3 test answers a turn), then submits its successor.
 # A bot which crashes (Chrome closed, a full disk) starts again 30 s later, until 5 minutes before the job's 3 hours end.
+[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
 cd /home/baspring/projects/independent/krillion/30_io
 end=$(( $(date +%s) + 3*3600 - 300 )); fails=0

@@ -5,6 +5,7 @@
 # K Puffer Party bots in krillion.io's public rooms (io_party.py ROOMS=1; ROOMS=0 SIZE=3S plays Quick Play in that size instead; numbers FIRST to FIRST+K-1, profiles io/profile_room<N>), each
 # in a Chrome of its own (the site holds one lobby a browser) and started again 30 s after a crash; one bot takes about 1.2 GB and a core.
 # 5 minutes before the 3-hour limit the job submits its successor with the same FIRST and K; timeout ends a hung bot run there, so wait returns.
+[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
 cd /home/baspring/projects/independent/krillion/30_io
 K=${K:-16}; FIRST=${FIRST:-101}; end=$(( $(date +%s) + 3*3600 - 300 ))

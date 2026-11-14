@@ -1,0 +1,2 @@
+Bryce, 2026-11-13 21:49 ET: stop the Krillion bots until further notice. Every 30_io job script (pools, scaler, fleet, minters, live writer, party bots) exits at start while this file exists.
+Bryce, 2026-11-13 21:50 ET: one bot keeps running, the daily dive player (30_io/io_daily.py), from 10_quizlet/k_refresh.sbatch, which this file does not stop.

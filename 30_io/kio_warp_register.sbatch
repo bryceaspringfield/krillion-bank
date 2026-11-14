@@ -4,6 +4,7 @@
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kio_warp_register.log --open-mode=append
 # Registers free Cloudflare WARP accounts for the fleet (one fleet job a profile, EGRESS=wg:<profile>): ~/.config/warp/krill/kNN/
 # wgcf-profile.conf, mode 700, keys never printed; 15 s apart, and stops at the first refusal.
+[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
 D=$HOME/.config/warp/krill; W=$HOME/opt/warp/wgcf; N=${N:-40}
 for i in $(seq -w 1 $N); do
   d=$D/k$i; [ -s $d/wgcf-profile.conf ] && continue

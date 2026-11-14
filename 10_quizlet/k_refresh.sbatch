@@ -4,7 +4,7 @@
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/refresh_%j.log
 #SBATCH --signal=B:USR1@300
 # 5 minutes before the limit: stop the pass, queue the successor, and end COMPLETED (a pass run past the limit timed out on 2026-11-10)
-trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --dependency=singleton k_refresh.sbatch; exit 0' USR1
+trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch; exit 0' USR1
 # Every 5 minutes: rebuilds krillion_bank.html; every hour, io/io_pull.py adds krillion.io's free answer sheets (today's daily), io/io_daily.py plays the day's daily dive once, and k_publish.sh pushes
 # the public page to https://bryceaspringfield.github.io/krillion-bank/. Nothing runs on the Mint.
 # Twenty minutes before the 12-hour limit the job submits its successor and exits 0, since a loop killed at the limit ended as a
@@ -19,4 +19,4 @@ while [ "$(date +%s)" -lt "$end" ]; do
   [ $(( $(date +%s) + 300 )) -lt "$end" ] || break  # job 28238312 slept past the limit after a pass begun 1 s before end
   sleep 300 & wait $!
 done
-bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --dependency=singleton k_refresh.sbatch
+bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch
