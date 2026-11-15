@@ -13,7 +13,12 @@ trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null
 cd /home/baspring/projects/independent/krillion/10_quizlet
 end=$(( $(date +%s) + 12*3600 - 1200 )); i=0  # an hourly pass takes up to 6 min, so the loop stops 20 min before the limit
 while [ "$(date +%s)" -lt "$end" ]; do
-  python3 k_browse.py | tail -1  # endless/answers.json stays as built: playdaily.org data, collected no more since 2026-11-07
+  # the private bank page builds hourly in a job of its own, sized as k_publish.sh sizes the public build: the build peaked at 19 GB on
+  # 2026-11-15, and each 5-minute build inside this 8 GB job was killed for memory (67 of 67 passes of job 29139086)
+  [ $((i % 12)) -eq 0 ] && bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --job-name=krill_bank_build --cpus-per-task=1 \
+    --mem=$(cat /home/baspring/projects/independent/krillion/.temp/k_publish_need_mb 2>/dev/null || echo 16384)M --requeue --dependency=singleton --time=00:30:00 \
+    --constraint=rocky8 -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kbank_build_%j.log \
+    --wrap "cd /home/baspring/projects/independent/krillion/10_quizlet && python3 k_browse.py | tail -1" 2>/dev/null | tail -1  # endless/answers.json stays as built: playdaily.org data, collected no more since 2026-11-07
   [ $((i % 12)) -eq 0 ] && { ( (cd ../30_io && /home/baspring/.conda/envs/followup/bin/python io_pull.py | tail -1 && PROFILE_HOME=1 xvfb-run -a -s "-screen 0 1920x1080x24" /home/baspring/.conda/envs/browser/bin/python io_daily.py 2>&1 | grep -a "already played\|SCORE" -A1 | tail -2); flock -n .temp/validate.lock timeout 40m /home/baspring/.conda/envs/followup/bin/python k_validate.py | tail -1; python3 k_browse.py | tail -1; bash k_publish.sh; ) & PASS=$!; wait $PASS; }; i=$((i + 1))
   echo "$(date +%H:%M) answers $(cat ../40_multi/answers.jsonl ../40_multi/mint_reveals.jsonl 2>/dev/null | wc -l)"
   [ $(( $(date +%s) + 300 )) -lt "$end" ] || break  # job 28238312 slept past the limit after a pass begun 1 s before end
