@@ -189,8 +189,10 @@ os.makedirs(D + '.temp', exist_ok=True)
 nmiss = sum(1 for r in rows for x in r['a'] if x[0] == 6)
 for r in rows: r['a'] = [x for x in r['a'] if x[0] != 6]
 print('refused answers dropped', nmiss)
-json.dump([{'q': r['q'], 'a': [[x[0], x[1]] for x in r['a']]} for r in rows], open(D + '.temp/val_rows.json.t', 'w'), ensure_ascii=False)
-os.replace(D + '.temp/val_rows.json.t', D + '.temp/val_rows.json')
+# the temporary file is this process's own: the private and public builds run at once, and a shared name left one with no file to rename
+VT = D + '.temp/val_rows.json.t%d' % os.getpid()
+with open(VT, 'w') as fh: json.dump([{'q': r['q'], 'a': [[x[0], x[1]] for x in r['a']]} for r in rows], fh, ensure_ascii=False)
+os.replace(VT, D + '.temp/val_rows.json')
 VAL = json.load(open(D + '.temp/validate.json')) if os.path.exists(D + '.temp/validate.json') else {}
 nbadv = 0
 for r in rows:
