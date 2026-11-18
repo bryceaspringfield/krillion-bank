@@ -13,6 +13,16 @@ stays stopped until Bryce says otherwise.
 - Played on every day from 2026-11-13 to 2026-11-18. The chain died on 2026-11-10 at a TIMEOUT, so Nov 11 and 12 have no answer
   sheet; the fix (absolute successor path, `--requeue`) went in on 2026-11-13 (commit 67ff0a1).
 
+## Why mit_preemptable at nice 10000 (2026-11-18)
+
+- Slurm starts the waiting job with the highest priority score first: higher is better. The score is the weighted sum of
+  partition, QOS, fairshare, age, and job size, minus the job's nice value (0 by default; a user may set only positive values).
+- Bryce's saas_pro jobs score 240,656 or 360,656 (all at nice 0); Krillion's nice 10000 subtracts 10,000, which puts its job
+  behind every other job of his on the same cores. Nice changes only the queue order; a started job runs at full speed.
+- The CentOS 7 partitions (sched_mit_sloan_batch, sched_mit_sloan_interactive) are emptier, but the dive plays in headless
+  Chromium (Playwright), which does not start there, and their NFS client hangs.
+- Check with `sprio -u $USER` (the NICE column) or `squeue -u $USER -o "%i %y"`.
+
 ## What is stopped
 
 - `30_io/STOPPED` exists: every `30_io/*.sbatch` script (pools, scaler, fleet, minters, live writer, party bots, warp register)
