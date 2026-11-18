@@ -10,7 +10,7 @@ exec 9>/home/baspring/projects/independent/krillion/.temp/k_publish.lock; flock 
 # less than that hands the build to a job of the needed size under the same name and ends, and a run killed for memory doubles the ask
 NEED=/home/baspring/projects/independent/krillion/.temp/k_publish_need_mb; need=$(cat $NEED 2>/dev/null || echo 16384)
 if [ -n "$SLURM_JOB_ID" ] && [ "${SLURM_MEM_PER_NODE:-0}" -gt 0 ] && [ "$SLURM_MEM_PER_NODE" -lt "$need" ]; then
-  flock -u 9; bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --job-name=kbank_publish --cpus-per-task=1 --mem=${need}M --requeue \
+  flock -u 9; sbatch -p mit_preemptable --nice=10000 --parsable --job-name=kbank_publish --cpus-per-task=1 --mem=${need}M --requeue \
     --time=00:30:00 --constraint=rocky8 -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kbank_publish_%j.log "$0" | tail -1
   echo "handed to a job of ${need} MB (this job had $SLURM_MEM_PER_NODE MB)"; exit 0
 fi

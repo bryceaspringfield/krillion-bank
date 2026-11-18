@@ -6,7 +6,7 @@ stays stopped until Bryce says otherwise.
 
 ## What runs
 
-- `10_quizlet/k_refresh.sbatch` (job name `krill_refresh`), hourly for 12 hours, then it queues its own successor
+- `10_quizlet/k_refresh.sbatch` (job name `krill_refresh`; it and the bank build and publish jobs it queues run on mit_preemptable alone at nice 10000, since Krillion is the lowest priority of all projects, 2026-11-18), hourly for 12 hours, then it queues its own successor
   (`--dependency=singleton --requeue`, absolute path). Each hour it runs `30_io/io_pull.py` (the day's answer sheet into
   `30_io/raw/daily/<date>.json`), `30_io/io_daily.py` (plays the day's dive once; `30_io/daily_played.tsv` records each day),
   `k_validate.py`, `k_browse.py`, and `k_publish.sh` (the public bank, https://bryceaspringfield.github.io/krillion-bank/).

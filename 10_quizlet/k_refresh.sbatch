@@ -1,10 +1,11 @@
 #!/bin/bash
 #SBATCH -J krill_refresh
+# Krillion is Bryce's lowest priority (2026-11-18): every job here runs on mit_preemptable alone, at nice 10000, so it never takes a slot his other projects want; a preempted job requeues.
 #SBATCH -c 1 --mem=12G -t 12:00:00 --constraint=rocky8
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/refresh_%j.log
 #SBATCH --signal=B:USR1@300
 # 5 minutes before the limit: stop the pass, queue the successor, and end COMPLETED (a pass run past the limit timed out on 2026-11-10)
-trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch; exit 0' USR1
+trap '[ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; sbatch -p mit_preemptable --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch; exit 0' USR1
 # Every hour: queues krillion_bank.html's build in a job of its own (krill_bank_build), and io/io_pull.py adds krillion.io's free answer sheets (today's daily), io/io_daily.py plays the day's daily dive once, and k_publish.sh pushes
 # the public page to https://bryceaspringfield.github.io/krillion-bank/. Nothing runs on the Mint. 1 core: the loop used 0.5 of 2 (resource audit, 2026-11-15),
 # and no k_browse.py runs in this job, since the build peaks near 19 GB (job 29195744 ended OUT_OF_MEMORY);
@@ -17,7 +18,7 @@ end=$(( $(date +%s) + 12*3600 - 1200 )); i=0  # an hourly pass takes up to 6 min
 while [ "$(date +%s)" -lt "$end" ]; do
   # the private bank page builds hourly in a job of its own, sized as k_publish.sh sizes the public build: the build peaked at 19 GB on
   # 2026-11-15, and each 5-minute build inside this 8 GB job was killed for memory (67 of 67 passes of job 29139086)
-  [ $((i % 12)) -eq 0 ] && bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --job-name=krill_bank_build --cpus-per-task=1 \
+  [ $((i % 12)) -eq 0 ] && sbatch -p mit_preemptable --nice=10000 --parsable --job-name=krill_bank_build --cpus-per-task=1 \
     --mem=$(cat /home/baspring/projects/independent/krillion/.temp/k_publish_need_mb 2>/dev/null || echo 16384)M --requeue --dependency=singleton --time=00:30:00 \
     --constraint=rocky8 -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kbank_build_%j.log \
     --wrap "cd /home/baspring/projects/independent/krillion/10_quizlet && python3 k_browse.py | tail -1" 2>/dev/null | tail -1  # endless/answers.json stays as built: playdaily.org data, collected no more since 2026-11-07
@@ -26,4 +27,4 @@ while [ "$(date +%s)" -lt "$end" ]; do
   [ $(( $(date +%s) + 300 )) -lt "$end" ] || break  # job 28238312 slept past the limit after a pass begun 1 s before end
   sleep 300 & wait $!
 done
-bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch
+sbatch -p mit_preemptable --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch
