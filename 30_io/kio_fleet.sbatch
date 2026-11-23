@@ -11,7 +11,8 @@
 #   EGRESS=exit:<address>            a Tailscale exit node (the Pixel, the Oracle VMs)
 #   EGRESS=gw:<name>                 an HTTP proxy of the egress gateway, by its name (e.g. laptop_proton1, nat_orcd-dtn001)
 #   REQUIRE=<address prefix>         stop unless the egress address starts with it (18.29. for the phones)
-[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
+# the daily-dive job's controller (refresh_party.py, Bryce 2026-11-23) alone runs groups while STOPPED exists
+[ -e /home/baspring/projects/independent/krillion/30_io/STOPPED ] && [ "${KRILL_REFRESH_PARTY:-}" != 1 ] && { echo "$(date +%T) Krillion bots stopped (30_io/STOPPED, Bryce 2026-11-13)"; exit 0; }
 { # 5 minutes before the 3-hour limit the job submits its successor with the same EGRESS, K, and FIRST. 
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac  # a successor an older copy named kio_* or krillion_* takes its krill_* name
 cd /home/baspring/projects/independent/krillion/30_io

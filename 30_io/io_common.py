@@ -62,12 +62,12 @@ def others_misses():
     import pickle, fcntl
     C = H + '30_io/.cache/'; os.makedirs(C, exist_ok=True); f = C + 'misses.pkl'
     age = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
-    if age is None or age > 1800:
+    if age is None or age > BANK_AGE:
         lk = open(C + 'misses.lock', 'w')
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | (fcntl.LOCK_NB if age is not None else 0))
             age2 = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
-            if age2 is None or age2 > 1800:
+            if age2 is None or age2 > BANK_AGE:
                 out = _others_misses_build()
                 with open(f + '.t', 'wb') as g: pickle.dump(out, g, protocol=pickle.HIGHEST_PROTOCOL)
                 os.replace(f + '.t', f); return out
@@ -92,6 +92,9 @@ def _others_misses_build():
         out.setdefault(k_, []).append((max(sp.items(), key=lambda x: x[1])[0], len(rooms)))
     for k_ in out: out[k_].sort(key=lambda x: -x[1])
     return out
+# How old a cache may get before a process rebuilds it: 30 minutes for the fleet's many-core pools; the daily-dive job's one core sets
+# BANK_AGE to 12 hours (refresh_party.py, 2026-11-23: a rebuild held 11 GB and over 38 minutes of its shared core)
+BANK_AGE = float(os.environ.get('BANK_AGE', '1800'))
 def answer_lists():
     """The bank, from a cache file one process rebuilds every 30 minutes (under a lock): every bot process had built it from about 2
     million multiplayer records at its start, and 84 groups filled both 48 GB pools until the kernel killed bots mid-game (2026-11-09
@@ -99,12 +102,12 @@ def answer_lists():
     import pickle, fcntl
     C = H + '30_io/.cache/'; os.makedirs(C, exist_ok=True); f = C + 'bank.pkl'
     age = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
-    if age is None or age > 1800:
+    if age is None or age > BANK_AGE:
         lk = open(C + 'bank.lock', 'w')
         try:
             fcntl.flock(lk, fcntl.LOCK_EX | (fcntl.LOCK_NB if age is not None else 0))
             age2 = time.time() - os.path.getmtime(f) if os.path.exists(f) else None
-            if age2 is None or age2 > 1800:
+            if age2 is None or age2 > BANK_AGE:
                 out = _answer_lists_build()
                 with open(f + '.t', 'wb') as g: pickle.dump(out, g, protocol=pickle.HIGHEST_PROTOCOL)
                 os.replace(f + '.t', f); return out

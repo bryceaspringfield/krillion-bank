@@ -5,11 +5,13 @@ D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 out = sys.argv[1] if len(sys.argv) > 1 else D + 'krillion_bank.html'
 bank = {}; seen = {}
 GAMESP = set()  # answers as a game spelled them (lowercased), for the spelling review below
+SHEET = set()   # spellings on a game's own answer lists (the banks and krillion.io's sheets), as written: the game's wording, which
+# leads over anything a player typed in multiplayer (2026-11-23: Romé, Tokyo!, Bunny!!, Ja-pan)
 for f in sorted(glob.glob(D + 'bank*.jsonl')):
     for l in open(f):
         r = json.loads(l); seen[r['id']] = seen.get(r['id'], 0) + 1
         bank[r['id']] = {'q': r['text'], 'cat': r.get('cat', ''), 'a': [[t, a] for t, a in (r['answers'] or [])]}
-        GAMESP.update(a.lower() for t, a in (r['answers'] or []))
+        GAMESP.update(a.lower() for t, a in (r['answers'] or [])); SHEET.update(a.strip() for t, a in (r['answers'] or []))
 data = {x['q']: x for x in json.load(open(D + 'krillion_data.json'))}
 test = {}
 try:
@@ -123,7 +125,7 @@ for l in (open(D + '../30_io/io_bank.jsonl') if os.path.exists(D + '../30_io/io_
     r = row_for(v['text'], 'krillion.io · ' + IOK.get(v['kind'], v['kind'])); r['n'] += 1; nio += 1
     r.setdefault('ioq', v['text']); r['io_n'] = r.get('io_n', 0) + 1
     for t, x, sc in v['answers']:
-        if t >= 0: add_io(r, x, t); GAMESP.add(x.lower())
+        if t >= 0: add_io(r, x, t); GAMESP.add(x.lower()); SHEET.add(x.strip())
 # Puffer Party answers on krillion.io (io/io_party.py): each joins the krillion.io card of the same prompt, else a Puffer Party card;
 # refused answers go under Not accepted
 npy = 0
@@ -218,7 +220,18 @@ def sp_score(s, n):
     w = s.split()
     return (s[:1].isupper() or not s[:1].isalpha(), sum(1 for c in s if ord(c) > 127 and c.isalpha()), sum(1 for c in s if not c.isalnum() and c != ' '),
             -sum(1 for x in w[1:] if x.lower() in SMALL and x[:1].isupper()), n, -len(s))
-CANON = {k_: max(c_.items(), key=lambda kv: sp_score(*kv))[0] for k_, c_ in seen_sp.items() if k_}
+# Which spelling leads (2026-11-23). A spelling on a game's own answer list (SHEET) leads over every typed one. Among typed spellings,
+# one with accents or punctuation leads only when it is common, at least a fifth as frequent as the answer's most frequent spelling:
+# a rarer one is a stray (Ja-pan and Tokyo! beat Japan and Tokyo on punctuation alone, Romé beat Rome on its accent). A typed
+# spelling's closing exclamation and question marks are dropped (Bunny!!).
+def sp_pick(c_):
+    sheet = {s: n for s, n in c_.items() if s in SHEET}
+    if sheet: return max(sheet.items(), key=lambda kv: sp_score(*kv))[0]
+    top = max(c_.values()); odd = lambda s: any((not ch.isalnum() and ch != ' ') or ord(ch) > 127 for ch in s)
+    ok = {s: n for s, n in c_.items() if not odd(s) or n * 5 >= top} or c_
+    best = max(ok.items(), key=lambda kv: sp_score(*kv))[0]
+    return best.rstrip('!?').rstrip() or best
+CANON = {k_: sp_pick(c_) for k_, c_ in seen_sp.items() if k_}
 nmerge = 0
 def merge(lst, ti, ai):  # ti, ai: the entry's tier and answer positions; a merged entry keeps io only when every spelling had it
     global nmerge
@@ -336,8 +349,42 @@ main{padding:10px 16px;max-width:1150px}
 .ch{position:relative;overflow:hidden;flex:1 1 0;min-width:0}.row{flex-wrap:wrap}.row .xp{flex:0 0 auto;margin:0}.xp{font:inherit;font-size:12px;border:1px solid #bbb;background:#fff;border-radius:10px;padding:1px 8px;cursor:pointer;margin:2px}.aw{text-decoration:underline dotted #999;text-underline-offset:3px;cursor:help}.alt{font-size:12px;color:#555;font-weight:400;margin-top:2px}.mine,.test{font-size:13px;margin-top:6px;color:#333}.mine b,.test b{font-weight:600}
 mark{background:#ffe680;padding:0}
 .pg{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:8px 16px;max-width:1150px}.pg button{min-width:34px;padding:4px 8px}.pg button.cur{background:#1d2330;color:#fff;border-color:#1d2330;cursor:default}.pg button:disabled{opacity:.4;cursor:default}
-</style></head><body>
-<header><button id="dl" aria-label="Download Quizlet flashcards">Q</button><h1>Krillion question bank</h1>
+
+/* 2026-11-23 restyle: one palette a theme (dark follows the game's own navy), set on <html data-theme>; tier colors are the game's */
+:root{--bg:#f3f5f9;--panel:#fff;--panel2:#f7f8fb;--line:#dde3ec;--ink:#162033;--muted:#5d6b82;--accent:#3d5afe;--mark:#ffe680;--shadow:0 1px 2px rgba(16,24,40,.05),0 6px 18px rgba(16,24,40,.06)}
+html[data-theme=dark]{--bg:#050a14;--panel:#0d1728;--panel2:#101d33;--line:#1b3050;--ink:#e8eefb;--muted:#93a7c9;--accent:#7aa2ff;--mark:#8a6d00;--shadow:0 1px 2px rgba(0,0,0,.5);color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);padding:12px max(16px,calc((100vw - 1150px)/2)) 12px}
+h1{font-size:20px;font-weight:750;letter-spacing:-.01em;margin:0 96px 2px 0}.note{color:var(--muted);margin:0 96px 10px 0}
+.bar{gap:8px 10px}.bar input[type=search]{padding:9px 14px;border:1px solid var(--line);border-radius:999px;background:var(--panel2);color:var(--ink);font:inherit;outline:none}
+.bar input[type=search]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
+select,button{border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--ink);padding:7px 12px}
+select{padding:8px 12px}button:hover:not(:disabled){border-color:var(--accent)}
+#stats{color:var(--muted)}
+main,.pg{margin:0 auto;max-width:1150px;box-sizing:border-box}main{padding:6px 16px 10px}
+.p{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 64px 14px 16px;margin:0 0 12px;box-shadow:var(--shadow)}
+.q{font-size:16px;font-weight:650;letter-spacing:-.005em}.q small{color:var(--muted);font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin-left:8px;white-space:nowrap}
+.seen{top:14px;right:16px;color:var(--muted);font-weight:600;font-variant-numeric:tabular-nums}
+.row{gap:10px;margin-top:8px}.tl{flex:0 0 138px;font-size:12px;font-weight:650;border-left-width:4px;border-radius:2px;padding:3px 0 3px 8px;color:var(--ink)}
+.ch{gap:5px}.c{border-radius:999px;padding:2px 10px;font-size:13px;font-weight:500;transition:transform .08s,filter .08s}.c:hover{filter:brightness(1.07);transform:translateY(-1px)}
+.t6 .c{background:var(--panel2);color:var(--muted);border-color:var(--line)}.t6 .tl{border-color:var(--line)}
+.tg{gap:6px}.tg button{padding:5px 11px;font-weight:600;border-width:2px}.tg button.off{background:var(--panel)!important;color:var(--muted);border-color:var(--line)!important}
+.xp{border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;padding:2px 10px}.xp:hover{color:var(--ink)}
+.aw{text-decoration-color:var(--muted)}.alt{color:var(--muted)}.mine,.test{color:var(--ink)}.lbl{color:var(--muted)}
+mark{background:var(--mark);color:inherit;border-radius:3px}
+.pg{padding:10px 16px;gap:5px}.pg button{min-width:36px;padding:5px 10px;border-radius:10px}.pg button.cur{background:var(--accent);color:#fff;border-color:var(--accent)}
+#dl{top:12px;right:max(16px,calc((100vw - 1150px)/2));background:var(--accent);box-shadow:var(--shadow)}
+#th{position:absolute;top:12px;right:calc(max(16px,calc((100vw - 1150px)/2)) + 44px);width:36px;height:36px;border-radius:50%;padding:0;font-size:17px;line-height:1;display:grid;place-items:center}
+html[data-theme=dark] .c.hit{box-shadow:inset 0 0 0 2px #fff}html[data-theme=dark] .c.pref{box-shadow:inset 0 0 0 3px #fff}html[data-theme=dark] .c.io{border-color:#fff}
+@media (max-width:640px){.p{padding:12px 14px}.seen{position:static;display:block;margin-top:2px}.tl{flex-basis:100%}.q small{display:inline-block;margin:4px 0 0}h1,.note{margin-right:92px}}
+</style>
+<script>
+// the theme before the first paint: the choice kept in this browser, else the system's setting
+(function () { var t = null; try { t = localStorage.getItem('krillion_theme'); } catch (e) {}
+  document.documentElement.dataset.theme = t === 'dark' || t === 'light' ? t : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();
+</script>
+</head><body>
+<header><button id="th" aria-label="Switch between light and dark" title="Switch between light and dark"></button><button id="dl" aria-label="Download Quizlet flashcards">Q</button><h1>Krillion question bank</h1>
 <p class="note">Updated __BUILT__.</p>
 <div class="bar"><input type="search" id="s" placeholder="Search prompts and answers">
 <select id="c"><option value="">Every category</option></select>
@@ -423,7 +470,7 @@ const CAP = 80, EXP = new Set();
 function fold() { for (const c of document.querySelectorAll('#list .ch')) { const btn = c.nextElementSibling;
   if (!c.classList.contains('shut')) { c.style.maxHeight = ''; btn.hidden = false; continue; }
   c.style.maxHeight = ''; const tops = [...new Set([...c.children].map(x => x.offsetTop))].sort((x, y) => x - y);
-  if (tops.length > 2) { c.style.maxHeight = (tops[2] - tops[0]) + 'px'; btn.hidden = false; } else btn.hidden = true; } }
+  if (tops.length > 2) { c.style.maxHeight = (tops[2] - tops[0] - 4) + 'px'; btn.hidden = false; } else btn.hidden = true; } }
 window.addEventListener('resize', () => { clearTimeout(window.__fr); window.__fr = setTimeout(fold, 150); });
 // a redraw keeps the clicked tier row (See more, See less) or card (a preferred answer) at the same height on screen
 function keep(get, el, f) { const y = el.getBoundingClientRect().top; f(); const n = get(); if (n) window.scrollBy(0, n.getBoundingClientRect().top - y); }
@@ -446,6 +493,12 @@ let timer;
 document.getElementById('s').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { page = 1; render(); }, 250); });
 for (const id of ['c']) document.getElementById(id).addEventListener('input', () => { page = 1; render(); });
 render();
+
+// the light and dark toggle: follows the system's setting until the first click, then keeps the choice in this browser
+(function () { const R = document.documentElement, B = document.getElementById('th'), M = matchMedia('(prefers-color-scheme: dark)');
+  const show = () => { B.textContent = R.dataset.theme === 'dark' ? '☀' : '☾'; }; show();
+  B.onclick = () => { R.dataset.theme = R.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('krillion_theme', R.dataset.theme); } catch (e) {} show(); };
+  M.addEventListener('change', e => { let k = null; try { k = localStorage.getItem('krillion_theme'); } catch (x) {} if (!k) { R.dataset.theme = e.matches ? 'dark' : 'light'; show(); } }); })();
 </script></body></html>
 '''
 if PUBLIC:

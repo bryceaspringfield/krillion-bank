@@ -4,6 +4,9 @@
 #   SPOOL=/tmp/kr_guests BUF=4 PACE=8 HOURS=2.8 python kio_mint.py
 import json, os, time, glob
 from playwright.sync_api import sync_playwright
+# the wait for the site check: 35 s with cores to spare; 90 s in a one-core job, where Chrome shares the core with every other process
+# (2026-11-23: 14 tries at 35 s in the daily-dive job gave 2 guests, with one Chrome start taking over 180 s)
+WAIT = float(os.environ.get('WAIT') or (90 if os.environ.get('SLURM_CPUS_ON_NODE', '2') == '1' else 35))
 SPOOL = os.environ.get('SPOOL', '/tmp/kr_guests'); BUF = int(os.environ.get('BUF', '4')); PACE = float(os.environ.get('PACE', '8'))
 END = time.time() + float(os.environ.get('HOURS', '2.8')) * 3600; PROXY = os.environ.get('PROXY')
 os.makedirs(SPOOL, exist_ok=True)
@@ -28,7 +31,7 @@ with sync_playwright() as pw:
                 window.__kr_done = q.status; }});
               return 'rendered ' + d.siteKey; }""")
             # 35 s: 13,222 of 13,409 guests arrived within 30 s, and a wait to 60 s spent a minute on each failure (2026-11-09: 2 in 5 tries)
-            while time.time() - t0 < 35 and not got:
+            while time.time() - t0 < WAIT and not got:
                 for f in p.frames:
                     if 'challenges.cloudflare.com' in f.url:
                         try: f.locator('input[type=checkbox], label, body').first.click(timeout=1500)
@@ -39,7 +42,7 @@ with sync_playwright() as pw:
             if got:
                 t = f'{SPOOL}/.g{time.time_ns()}'; json.dump(got, open(t, 'w')); os.replace(t, f'{SPOOL}/guest_{time.time_ns()}.json'); made += 1
                 log('guest', made, 'in', round(time.time() - t0, 1), 's')
-            else: log('no verified cookie in 35 s')
+            else: log(f'no verified cookie in {WAIT:.0f} s')
         except Exception as e: log('error', str(e)[:100])
         finally: ctx.close()
     b.close()
