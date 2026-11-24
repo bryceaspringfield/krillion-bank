@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH -J krill_party
-#SBATCH -c 2 --mem=8G -t 03:00:00 --constraint=rocky8
+#SBATCH -c 1 --mem=8G -t 03:00:00 --constraint=rocky8
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/io_party_%j.log
 # Plays Puffer Party on krillion.io (io_party.py, bot number N, room size SIZE, Rated and Quick Play in turn; up to 3 test answers a turn), then submits its successor.
 # A bot which crashes (Chrome closed, a full disk) starts again 30 s later, until 5 minutes before the job's 3 hours end.
