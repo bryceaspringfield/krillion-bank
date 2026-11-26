@@ -1,10 +1,6 @@
-# Matches a reworded prompt (multiplayer rewords prompts with synonyms) to the closest bank prompt: word overlap after dropping
-# filler words, plus character similarity of the letters-and-digits key. best(q) returns (bank key, score) or (None, 0).
 import re, difflib
 STOP = set('name a an the of one any example something thing that you can which is in to for with your by on what s whats give type kind famous well known'.split())
 key = lambda x: re.sub(r'[^a-z0-9]', '', x.lower())
-# the game's rewording rules, learned from multiplayer wordings beside their bank prompts (k_reword_pairs.py): a lead phrase replaces
-# "Name a", and a few synonyms replace words; canon() undoes both, so a reworded prompt and its bank prompt share one canonical key
 LEADS = [r"^what'?s (?:one|an?) example of (?:an?|one) ", r"^what'?s (?:an?|one) ", r"^what'?s ",
          r"^name (?:any one|one|any) example of (?:an?|one) ", r"^name an? example of (?:an?|one) ", r"^name (?:any one|any|one) kind of ",
          r"^name (?:any one|any|one|an?) ", r"^name "]
@@ -20,10 +16,8 @@ def canon(q):
         if y != x: x = y; break
     if x.startswith('something') or x.startswith('thing'): x = re.sub(r'^thing', 'something', x)
     for p, r in SYN: x = re.sub(p, r, x)
-    x = re.sub(r'(?<!with )\b(an?|the|one|any)\b', ' ', x)  # the letter of a letter prompt (starting with A) stays
+    x = re.sub(r'(?<!with )\b(an?|the|one|any)\b', ' ', x)
     return ' '.join(re.sub(r'(?<=[a-z]{3})s\b', '', w) for w in re.findall(r'[a-z0-9]+', x))
-# the letter or number a prompt names (starts with M, 5 letters, top 10): two prompts naming different ones never match, since a fuzzy
-# score of "starts with B" against "starts with M" passes 0.7 and filed Brazil and Sweden under M (2026-11-09)
 tag = lambda x: tuple(sorted(re.findall(r"\b(?:starts?|starting|begins?|beginning|ends?|ending|with the letter|letter) (?:with )?(?:the letter )?([a-z])\b(?!\s+[a-z])", x.lower().replace('’', "'").rstrip('?.!')) + re.findall(r'\d+', x)))
 words = lambda x: frozenset(w for w in re.findall(r'[a-z0-9]+', x.lower()) if w not in STOP)
 class Matcher:
@@ -39,7 +33,7 @@ class Matcher:
         if k in self.W: return k, 1.0
         if canon(q) in self.C: return self.C[canon(q)], 0.99
         cands = set().union(*[self.idx.get(x, set()) for x in qw]) if qw else set()
-        T = getattr(self, 'T', None); t = tag(q)  # a Matcher pickled before 2026-11-09 has no T
+        T = getattr(self, 'T', None); t = tag(q)
         if T is not None: cands = {kk for kk in cands if T[kk] == t}
         sc = lambda kk: 0.6 * len(qw & self.W[kk]) / max(1, len(qw | self.W[kk])) + 0.4 * difflib.SequenceMatcher(None, k, kk).ratio()
         b = max(cands, key=sc, default=None)

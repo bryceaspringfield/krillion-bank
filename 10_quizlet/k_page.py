@@ -1,5 +1,3 @@
-# Builds krillion_picker.html: every Krillion prompt with its known One in a Krillion answers, where the reader picks one answer
-# a prompt and downloads the prompts with the picked answers for Quizlet's import box.
 import json, sys, time
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 out = sys.argv[1] if len(sys.argv) > 1 else D + 'krillion_picker.html'

@@ -1,6 +1,3 @@
-# Saves Krillocity's daily race prompts (playdaily.org/api/krillion/blitz/daily: 7 slots a day, served for today and yesterday) to
-# multi/blitz_daily.jsonl, one line a day and slot: {day, slot, id, text, cat}. Each slot is asked with the previous slot's ticket, as
-# the page asks it. Run hourly by k_refresh.sbatch; a day and slot already saved is skipped.
 import json, os, time, datetime, requests
 OUT = '/home/baspring/projects/independent/krillion/40_multi/blitz_daily.jsonl'
 API = 'https://playdaily.org/api/krillion/blitz/daily'
@@ -25,5 +22,5 @@ with open(OUT, 'a') as f:
             after = d.get('ticket')
             if (day, slot) not in have:
                 p = d['prompt']; f.write(json.dumps({'day': day, 'slot': slot, 'id': p['id'], 'text': p['text'], 'cat': p.get('cat', '')}, ensure_ascii=False) + '\n'); new += 1
-            time.sleep(36)  # the server refuses a slot asked before the previous slot's 30-second round ends (error chain)
+            time.sleep(36)
 print('blitz daily', new, 'new day-slots')

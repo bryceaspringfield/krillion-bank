@@ -1,4 +1,3 @@
-# PerimeterX's press-and-hold check on Quizlet: holds the button until the page moves on.
 import time
 def hold(page):
     shown = lambda: page.locator('#px-captcha').count() > 0 and (page.get_by_text('Press & Hold').count() + page.get_by_text('Mantén presionado').count()
@@ -23,7 +22,6 @@ def hold(page):
 
 
 def open_page(pw):
-    """The Quizlet tab: on the cluster (QZ_STATE names the saved cookies) real Chrome on the job's virtual display, else the laptop's chat Chrome."""
     import json, os, subprocess, tempfile, time as t
     st = os.environ.get('QZ_STATE')
     if st:

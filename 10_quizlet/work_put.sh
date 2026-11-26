@@ -1,5 +1,4 @@
 #!/bin/bash
-# Copies files to the work laptop through the relay (port 2222).  Usage: work_put.sh REMOTE_DIR FILE...
 K=$HOME/.ssh/cluster_to_laptop_ed25519; R=$1; shift
 LP=$((23800 + RANDOM % 500))
 ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts_relay -i $K -L $LP:localhost:2222 relay@35.211.178.178 &

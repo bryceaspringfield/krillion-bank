@@ -1,8 +1,3 @@
-# Live rooms page data: every minute, writes live.json (each running Puffer Party room, its phase and players, and the display name of
-# the fleet bot seated there) and force-pushes it as the one commit of the krillion-bank repository's `live` branch, which the page
-# https://bryceaspringfield.github.io/krillion-bank/live.html reads. A bot's seat comes from its job's status file (30_io/status/<job>.json,
-# written every 20 s by kio_light.py since 2026-11-09) or, for a job started before then, from its log: a bot is seated in the room its
-# last phase line names when that line is under 90 s old (bots log one every 30 s), under the name of its last join there.
 import datetime, glob, json, os, re, subprocess, sys, time
 from curl_cffi import requests
 H = '/home/baspring/projects/independent/krillion/'
@@ -11,14 +6,10 @@ REPO = H + '.temp/live_repo/'; G = '/home/baspring/.local/bin/git'
 HDR = {'origin': 'https://krillion.io', 'referer': 'https://krillion.io/party'}
 END = float(os.environ['DEADLINE']) if os.environ.get('DEADLINE') else time.time() + float(os.environ.get('HOURS', '2.9')) * 3600
 
-# the room list pages by a cursor <time ms>:<code>, newest first; a page of rooms open over half an hour costs about 0.8 s, where a
-# page of newer rooms costs 0.1 s (2026-11-10 13:20 ET: 50 pages, 2,498 rooms, 39 s on one connection), so a read after the first
-# splits the list into SEG stretches of equal time, measured from the previous read's pages, and reads them at once, each from a
-# cursor made of its start time, until its next cursor passes the next stretch's start; a room two stretches name counts once
-SEG = 8  # 2026-11-10: the slowest stretch bounds a read; 8 stretches bring 39 s to about 5 s
+SEG = 8
 import concurrent.futures as _cf
 _POOL = _cf.ThreadPoolExecutor(SEG * 2)
-PREV = {'pages': []}  # (the time of the cursor which began the page, seconds the page took), from the last whole read
+PREV = {'pages': []}
 def _walk(start, stop):
     import threading as _t
     tl = globals().setdefault('_TLS', _t.local())
@@ -54,11 +45,10 @@ def rooms():
 def seats():
     jobs = [l.split() for l in subprocess.run(['squeue', '-u', 'baspring', '-h', '-o', '%i %j %T'], capture_output=True, text=True).stdout.splitlines()]
     live = {j[0] for j in jobs if j[2] == 'RUNNING'}
-    # pool groups (kio_pool.py) report as <pool job>_<group>, in status files only
     pool = [(os.path.basename(f)[:-5], 'pool', 'RUNNING') for f in glob.glob(STATUS + '*_*.json') if os.path.basename(f).split('_')[0] in live]
     jobs = [j for j in jobs if j[1].startswith('krill_fleet') and j[2] == 'RUNNING'] + pool
     now = time.time(); t90 = (datetime.datetime.now() - datetime.timedelta(seconds=90)).strftime('%H:%M:%S')
-    out = []  # (code, display name, seated since or None, job, the bot's view of the room or None)
+    out = []
     for jid, name, _ in jobs:
         try:
             st = json.load(open(STATUS + jid + '.json'))
@@ -81,12 +71,8 @@ def seats():
                 out.append((code, nm, None, jid, None))
     return out
 
-# the room list is read in threads of their own while views go out every 5 s; a whole read misses some live rooms (the list changes
-# during its pages), so a room seen in any read of the last 20 s counts, with the newest read's fields
 import threading
-LIST = {'rooms': None}; SEEN = {}  # room code -> (time of the read naming it, its fields)
-# 2 readers of the room list, started 4 s apart, each reading the whole list (about 4 s on one kept connection) every 8 s, so a
-# room's fields are about 4 s old; a room no read started in the last 20 s named has ended (2026-11-09)
+LIST = {'rooms': None}; SEEN = {}
 def lister(delay):
     time.sleep(delay)
     while time.time() < END:
@@ -94,13 +80,9 @@ def lister(delay):
         try:
             rs = rooms()
             if rs is not None:
-                # the whole read goes to a shared file the bots read in place of their own walks (kio_bots.py rooms)
                 RF = H + '30_io/.cache/rooms.json'
                 with open(RF + f'.{threading.get_ident()}', 'w') as fh: json.dump({'t': t0, 'rooms': rs}, fh, separators=(',', ':'))
                 os.replace(RF + f'.{threading.get_ident()}', RF)
-                # each room takes the time of the page naming it, and stays until a whole read has missed it: 20 s, or the last read's
-                # length plus 10 s (2026-11-10 13:00 ET: a whole read grew to 39 s for 2,498 rooms, and the old rule, 20 s from the
-                # read's start, dropped every room, showing 0 running rooms)
                 for x in rs:
                     if x['code'] not in SEEN or SEEN[x['code']][0] < x['_t']: SEEN[x['code']] = (x['_t'], x)
                 keep = max(20, time.time() - t0 + 10)
@@ -110,8 +92,6 @@ def lister(delay):
         time.sleep(max(1, 8 - (time.time() - t0)))
 VIEWS = {}
 def bot_state(v):
-    # what a seated bot is doing, from its own view of the room: 'playing' in a round it is still in, 'watching' a round it is out of
-    # (eliminated, or seated after the round began), 'waiting' in a lobby or countdown, 'between games' after a game
     if not v: return ''
     me = [p for p in v.get('players', []) if len(p) > 2 and p[2]]
     ph = v.get('phase')
@@ -127,12 +107,8 @@ def build():
     for code, nm, since, jid, v in seats():
         seat.setdefault(code, []).append([nm, since, bot_state(v)])
         if v and code not in VIEWS: VIEWS[code] = dict(v, code=code, bot=nm, since=since, t=int(time.time()))
-    # a room in phase 'over' with players is between games (it returns to a lobby or round), so it counts as running
     run = [x for x in rs if x.get('phase') != 'over' or x['players'] > 0]
-    # a seated bot's own view gives the room's phase (10 s old), where the list's is up to 100 s old (2026-11-09: 12% of rooms with a bot differed)
     rows = [[x['code'], (VIEWS.get(x['code']) or {}).get('phase') or x.get('phase'), x['players'], x['maxPlayers'], seat.get(x['code'], [])] for x in run]
-    # a room a bot sits in which the list misses (a full or running room, or one opened after the read) counts too, with its phase and
-    # players from the bot's own view (2026-11-10 13:22 ET: 685 of 1,637 seated bots sat in rooms the list lacked, 481 of them in a round)
     have = {r[0] for r in rows}
     for code, bs in seat.items():
         v = VIEWS.get(code)
@@ -161,15 +137,9 @@ def setup():
 
 setup(); first = git('rev-parse', '-q', '--verify', 'HEAD').returncode != 0
 for _d in (0, 4): threading.Thread(target=lister, args=(_d,), daemon=True).start()
-# the public bank page (10_quizlet/k_publish.sh: rebuilds site/index.html and pushes it on a change) every 30 minutes; it had run
-# only by hand, last at 15:23 ET on 2026-11-09
 def publisher():
     while time.time() < END:
         try:
-            # a job of its own (1 core, 30 minutes), since run here on the pool's 4 busy cores it passed the 25-minute timeout in 8 of 10 hours
-            # on 2026-11-10 and held the publish lock while it ran; its memory is k_publish.sh's own measured need, since a 7 GB job handed the
-            # build to an 18 GB one and each publish waited for two nodes (28844089 then 28844574: 6 and 11 minutes, 2026-11-12); --requeue
-            # admits mit_preemptable, since 12 publishes waited 1 to 10 minutes on the other partitions (28893376 to 28916747, 2026-11-12)
             try: mem = max(7168, int(open(H + '.temp/k_publish_need_mb').read().split()[0]))
             except (OSError, ValueError, IndexError): mem = 16384
             q = subprocess.run(['squeue', '-u', 'baspring', '-h', '-n', 'kbank_publish', '-o', '%i'], capture_output=True, text=True).stdout.split()
@@ -182,15 +152,11 @@ def publisher():
         except Exception as e: print(time.strftime('%H:%M:%S'), 'bank page error', str(e)[:200], flush=True)
         time.sleep(1800)
 threading.Thread(target=publisher, daemon=True).start()
-# answer counts for the page (2026-11-10): every party_answers_*.jsonl is read once at start, then only its new lines each minute. An
-# answer is new the first time its (prompt, answer) pair, both reduced to letters and digits as in coverage_estimate.py, appears
-# accepted in any file; the page shows new answers and new prompts first seen in the last hour, accepted answers recorded in the last
-# hour, and the distinct accepted answers held
 ANS = {'off': {}, 'first_a': {}, 'first_p': {}, 'last_a': {}, 'min': {}, 'stats': None}
 def answer_stats():
     import re as _re
     kk = lambda t: _re.sub(r'[^a-z0-9]', '', (t or '').lower())
-    recent = []  # accepted answers' times, for the hour's count
+    recent = []
     while time.time() < END:
         try:
             for f in glob.glob(H + '30_io/party_answers_*.jsonl'):
@@ -200,7 +166,7 @@ def answer_stats():
                 if n <= o: continue
                 with open(f, 'rb') as fh:
                     fh.seek(o); chunk = fh.read(n - o)
-                cut = chunk.rfind(b'\n') + 1  # a line still being written waits for the next pass
+                cut = chunk.rfind(b'\n') + 1
                 ANS['off'][f] = o + cut
                 for ln in chunk[:cut].decode('utf-8', 'replace').splitlines():
                     try: d = json.loads(ln)
@@ -217,7 +183,6 @@ def answer_stats():
             ANS['stats'] = {'new_answers_hour': sum(t >= hr for t in ANS['first_a'].values()),
                             'new_prompts_hour': sum(t >= hr for t in ANS['first_p'].values()),
                             'answers_recorded_hour': len(recent), 'answers_distinct': len(ANS['first_a']), 'prompts_distinct': len(ANS['first_p'])}
-            # the last 24 hours: accepted answers recorded (per-minute counts), distinct prompt-answer pairs seen, and pairs first seen
             day = (datetime.datetime.now() - datetime.timedelta(hours=24)).strftime('%Y-%m-%dT%H:%M:%S')
             for m in [m for m in ANS['min'] if m < day[:16]]: ANS['min'].pop(m)
             ANS['stats'].update({'answers_recorded_day': sum(ANS['min'].values()), 'answers_unique_day': sum(t >= day for t in ANS['last_a'].values()),
@@ -226,8 +191,6 @@ def answer_stats():
         time.sleep(60)
 threading.Thread(target=answer_stats, daemon=True).start()
 def claim_pruner():
-    # removes claims no bot has touched for 90 s (a seated bot touches its room every 15 s), since the bots now skip any claimed room
-    # by name and leave the pruning to this one process (2026-11-10)
     D_ = H + '30_io/claims/'
     while time.time() < END:
         now = time.time()
@@ -246,10 +209,6 @@ while time.time() < END:
         d = build()
         if d:
             json.dump(d, open(REPO + 'live.json.t', 'w'), separators=(',', ':')); os.replace(REPO + 'live.json.t', REPO + 'live.json')
-            # raw.githubusercontent.com serves each path from a 5-minute cache whatever the query string (2026-11-09: a copy 93 s old and
-            # aging while pushes went out every 20 s), so every push writes new paths, which no cache holds: s/<slot>.json (the rooms) and
-            # s/<slot>_<letter>.json (the seated bots' views of the rooms whose code starts with the letter, read by watch.html), slot
-            # being the time in 5 s units; a slot the loop skipped gets a copy, and slots over 3 minutes old are removed
             import shutil
             if os.path.isdir(REPO + 'rooms'): shutil.rmtree(REPO + 'rooms')
             os.makedirs(REPO + 's', exist_ok=True)
@@ -262,7 +221,6 @@ while time.time() < END:
             for f in os.listdir(REPO + 's'):
                 if int(f.split('.')[0].split('_')[0]) < slot - 36: os.remove(REPO + 's/' + f)
             git('add', '-A', '.')
-            # one commit only: the branch holds the newest state and no history
             r = git('commit', '-q', *([] if first else ['--amend']), '-m', 'live rooms ' + time.strftime('%Y-%m-%d %H:%M:%S ET'))
             first = False
             p = git('push', '-q', '-f', 'origin', 'live')

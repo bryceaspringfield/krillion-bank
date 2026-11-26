@@ -1,7 +1,3 @@
-# Plays Krillion Endless in a new window of the Mint's chat Chrome (port 9360), driven over its debugging port, which takes clicks and
-# typing without keyboard focus. Opens the window in the background and gives focus back to the window active before.
-# For each prompt it types the best answer from answers.json, the next one when the game refuses an answer, and moves on after each result.
-# Stops when the dive ends. Log: ~/krillion/endless_log.tsv.  Usage: ~/saas_venv/bin/python k_endless_cdp.py
 import json, os, re, subprocess, time
 from playwright.sync_api import sync_playwright
 H = os.path.expanduser('~/krillion/')
@@ -21,8 +17,6 @@ STATE = '''() => {
           begin: !!btn(/BEGIN DESCENT/), texts, st, depth: (document.body.innerText.match(/DEPTH\\s+([\\d,.]+\\s?k?m)/) || [])[1] || ''};
 }'''
 CLICK = '''re => { const b = [...document.querySelectorAll('button')].find(b => b.offsetParent && new RegExp(re).test(b.innerText.trim())); if (b) b.click(); return !!b; }'''
-# sets the answer through React's value setter and an input event, then clicks DIVE; a background window never passes Playwright's
-# stability wait, since it pauses animation frames
 TYPE = '''a => { const i = document.querySelector('input[aria-label="Your answer"]'); if (!i) return false;
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, a); i.dispatchEvent(new Event('input', {bubbles: true}));
   return true; }'''
@@ -35,7 +29,7 @@ with sync_playwright() as pw:
         s = br.new_browser_cdp_session()
         s.send('Target.createTarget', {'url': 'https://playdaily.org/krillion', 'newWindow': True, 'background': True})
     for _ in range(120):
-        if active() != before: subprocess.run(['xdotool', 'windowactivate', before])  # give focus back at once
+        if active() != before: subprocess.run(['xdotool', 'windowactivate', before])
         page = find()
         if page: break
         time.sleep(0.25)
@@ -64,7 +58,7 @@ with sync_playwright() as pw:
         a, t = ans[i]; i += 1
         log(n, pr, f'try {i}', a, f'tier {t}')
         page.evaluate(TYPE, a); time.sleep(0.05); page.evaluate(CLICK, '^DIVE$')
-        for _ in range(60):  # up to 9 s for the game to judge
+        for _ in range(60):
             time.sleep(0.15); S2 = page.evaluate(STATE)
             if S2['next'] or S2['results'] or (S2['inp'] and S2['val'] == '') or (S2['st'] != S['st'] and 'efus' in S2['st']): break
     log('end; focus kept' if active() == before else 'end; focus moved')

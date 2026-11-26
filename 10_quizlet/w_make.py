@@ -1,6 +1,3 @@
-# Runs on the work laptop (chat Chrome, CDP 9360): creates a Quizlet set from DECK (term TAB definition, one card a line).
-# The create page saves the first CHUNK cards; each further chunk goes in through the edit page's Import box.
-# Usage: w_make.py DECK META.json   (META: {"title": ..., "description": ...}); prints the new set URL
 import json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from w_hold import hold, open_page
@@ -47,7 +44,6 @@ with sync_playwright() as pw:
 
     def make():
         page.goto('https://quizlet.com/create-set', wait_until='domcontentloaded'); time.sleep(8); clear()
-        # an unsaved draft from an earlier try comes back on the create page: delete it first
         if page.locator('[contenteditable=true]').count() > 4:
             page.get_by_role('button', name='Eliminar', exact=True).first.click(); time.sleep(2)
             dlg = page.get_by_role('dialog').last
@@ -70,7 +66,6 @@ with sync_playwright() as pw:
         print('created', m.group(1), 'with', min(CHUNK, len(cards)), 'cards', flush=True)
         return m.group(1)
 
-    # w_make.py DECK META.json SET_ID START adds cards from START on to an existing set
     set_id, start = (sys.argv[3], int(sys.argv[4])) if len(sys.argv) > 4 else (make(), CHUNK)
     for i in range(start, len(cards), CHUNK):
         page.goto(f'https://quizlet.com/{set_id}/edit', wait_until='domcontentloaded'); time.sleep(8); clear()

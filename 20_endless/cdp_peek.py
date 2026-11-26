@@ -1,4 +1,3 @@
-# Prints the visible button texts of the Krillion tab in the chat Chrome and saves a screenshot to ~/krillion/peek.png.
 from playwright.sync_api import sync_playwright
 with sync_playwright() as pw:
     br = pw.chromium.connect_over_cdp('http://localhost:9360')

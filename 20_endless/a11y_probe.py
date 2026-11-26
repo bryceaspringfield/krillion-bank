@@ -1,4 +1,3 @@
-# Lists Firefox's accessible text nodes on the Krillion tab (AT-SPI), to read the prompt without OCR.
 import pyatspi, sys, time
 d = pyatspi.Registry.getDesktop(0)
 apps = [d.getChildAtIndex(i) for i in range(d.childCount)]

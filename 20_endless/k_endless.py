@@ -1,6 +1,3 @@
-# Plays Krillion Endless in the Mint's open Firefox tab: reads the prompt from Firefox's accessibility tree (AT-SPI), types the best
-# answer from answers.json with xdotool, tries the next answer when the game refuses one, and presses NEXT after each result.
-# Runs until the dive ends (the Begin Descent button returns). Log: ~/krillion/endless_log.tsv. Usage: python3 k_endless.py
 import json, os, re, subprocess, sys, time
 import pyatspi
 H = os.path.expanduser('~/krillion/')
@@ -20,7 +17,6 @@ def frame():
                 if 'Endless' in (f.name or ''): return f
 
 def scan(f):
-    # returns the texts, the buttons by name, and the answer box
     texts, buttons = [], {}
     def walk(n, d=0):
         if n is None or d > 40: return
@@ -48,12 +44,10 @@ def pas(bs):
     return next((b for k, b in bs.items() if k.upper().startswith('PASS')), None)
 
 def press(b):
-    # the button's accessibility action: no mouse, no keyboard, no focus change
     try: return b.queryAction().doAction(0)
     except Exception: return False
 
 def type_answer(entry, s, buttons):
-    # writes the answer through the accessibility text interface and presses DIVE, leaving the focused window alone
     et = entry.queryEditableText()
     et.setTextContents(s)
     time.sleep(0.15)
@@ -82,7 +76,6 @@ def step():
         if entry and not pr and last != 'unknown':
             cand = [t for t in texts if len(t) > 8 and t.lower().startswith(('name', 'a ', 'an ', 'the '))]
             log('unknown prompt', cand[:3]); last = 'unknown'
-            # an unknown prompt: pass at once, since every answer would be a guess
             if pas(buttons): press(pas(buttons))
         time.sleep(0.25); return True
     k = key(pr); i = tried.get(k, 0)
@@ -94,7 +87,7 @@ def step():
     log(n_prompts, pr, f'try {i + 1}', a, f'tier {t}')
     before = texts
     type_answer(entry, a, buttons)
-    for _ in range(40):  # up to 8 s for the game to judge
+    for _ in range(40):
         time.sleep(0.2)
         t2, b2, e2 = scan(f)
         if any(x.startswith('NEXT') for x in b2) or t2 != before and any('Not an answer' in x or 'refused' in x.lower() for x in t2 if x not in before):

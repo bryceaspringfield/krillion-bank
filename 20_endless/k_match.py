@@ -1,10 +1,6 @@
-# Matches a reworded prompt (multiplayer rewords prompts with synonyms) to the closest bank prompt: word overlap after dropping
-# filler words, plus character similarity of the letters-and-digits key. best(q) returns (bank key, score) or (None, 0).
 import re, difflib
 STOP = set('name a an the of one any example something thing that you can which is in to for with your by on what s whats give type kind famous well known'.split())
 key = lambda x: re.sub(r'[^a-z0-9]', '', x.lower())
-# the game's rewording rules, learned from multiplayer wordings beside their bank prompts (k_reword_pairs.py): a lead phrase replaces
-# "Name a", and a few synonyms replace words; canon() undoes both, so a reworded prompt and its bank prompt share one canonical key
 LEADS = [r"^what'?s (?:one|an?) example of (?:an?|one) ", r"^what'?s (?:an?|one) ", r"^what'?s ",
          r"^name (?:any one|one|any) example of (?:an?|one) ", r"^name an? example of (?:an?|one) ", r"^name (?:any one|any|one) kind of ",
          r"^name (?:any one|any|one|an?) ", r"^name "]

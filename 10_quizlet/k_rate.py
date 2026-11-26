@@ -1,4 +1,3 @@
-# Rate probe: deals and answer scoring at rising concurrency, no pauses; prints requests a second, status codes, and latency per level.
 import collections, statistics, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from curl_cffi import requests

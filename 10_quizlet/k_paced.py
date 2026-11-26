@@ -1,9 +1,3 @@
-# The paced answer test, run under the site's rate limit (429 with Retry-After since 2026-11-03 23:50 ET).
-# Prompts: the first 100 distinct classic prompts the game deals (a random sample by the game's own dealing), fixed in paced/sample.json.
-# Answers: the 500 answers not yet swept (sweep/done_*.txt) which the most prompts list in the bank, ranked by that count.
-# Every answer is scored on every sample prompt, one request at a time; the gap starts at 5 s and adapts: Retry-After (or 2 s) and a
-# gap 1.5 times longer after a 429, 0.9 times after 50 clean answers, never under 1 s. Results, misses included: paced/results.tsv
-# (prompt id, answer, tier, points), resumed on restart.  Usage: k_paced.py [N_PROMPTS] [N_ANSWERS]
 import glob, json, os, re, sys, time
 from curl_cffi import requests
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
@@ -16,7 +10,6 @@ key = lambda x: re.sub(r'[^a-z0-9]', '', x.lower())
 s = requests.Session(impersonate='chrome')
 gap, clean = 5.0, 0
 def call(method, url, **kw):
-    # one request at the current gap; waits out a 429 and slows down
     global gap, clean
     while True:
         time.sleep(gap)
@@ -47,7 +40,6 @@ else:
     json.dump(sample, open(SF, 'w'), ensure_ascii=False)
 print(len(sample), 'sample prompts', flush=True)
 
-# answers: listed for the most prompts in the classic bank, skipping those the full sweep finished
 listed, spell = {}, {}
 for f in ['bank.jsonl', 'bank2.jsonl', 'bank3.jsonl', 'bank4.jsonl']:
     for l in open(D + f):

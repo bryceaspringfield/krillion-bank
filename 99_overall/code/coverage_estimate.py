@@ -1,8 +1,3 @@
-# How much of the game's prompts and accepted answers our logs hold, from how often play still shows new ones (2026-11-09).
-# Unit for prompts: one showing of a category in a room (consecutive rows of one file with the same room and category); unit for
-# answers: one accepted answer (pass) event. Estimates: Good-Turing sample coverage 1 - f1/n (the share of showings, or answers given,
-# whose prompt or answer we have already seen), Chao1 richness S + f1^2 / (2 f2) (distinct ones in existence), and the share of
-# showings in the last 6 hours that were new.
 import glob, json, re, collections, sys, datetime as dt
 def k(t): return re.sub(r'[^a-z0-9]', '', (t or '').lower())
 pc = collections.Counter(); ac = collections.Counter(); first_p = {}; first_a = {}; shows = []; passes = []

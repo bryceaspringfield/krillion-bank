@@ -1,6 +1,3 @@
-# Third look, in a persistent Chrome profile (io/profile) on Xvfb: plays today's daily dive with each prompt's One in a Krillion answer
-# from the day's answer sheet (io/raw/daily/<date>.json), then joins an unrated Quick Play game of Puffer Party and watches it for
-# 4 minutes, logging the party token's answer, every party request, websocket frame, and event-stream message.
 import time, json, os, re, glob
 from playwright.sync_api import sync_playwright
 H = '/home/baspring/projects/independent/krillion/30_io/'; D = H + 'explore3/'; os.makedirs(D, exist_ok=True)
@@ -35,7 +32,6 @@ with sync_playwright() as pw:
     p.on('response', onresp)
     p.on('websocket', lambda ws: (w('WS', ws.url), ws.on('framereceived', lambda f: w('WSIN', f)), ws.on('framesent', lambda f: w('WSOUT', f))))
     p.on('console', lambda m: w('CONSOLE', m.type, m.text) if 'krill' in m.text.lower() or m.type == 'error' else None)
-    # the daily
     p.goto('https://krillion.io/', wait_until='domcontentloaded'); time.sleep(5); tick(p)
     print('begin', p.evaluate(CLICK, 'BEGIN DESCENT')); time.sleep(4); snap(p, '1_daily_start')
     done = set()
@@ -53,7 +49,6 @@ with sync_playwright() as pw:
         if len(done) == 7 and k > 5 and not q: break
         time.sleep(1)
     time.sleep(5); snap(p, '3_daily_end')
-    # Puffer Party: unrated Quick Play
     p.goto('https://krillion.io/party', wait_until='domcontentloaded'); time.sleep(6); tick(p)
     try: p.locator('input[placeholder="what the ring calls you"]').fill('Krill42')
     except Exception: pass

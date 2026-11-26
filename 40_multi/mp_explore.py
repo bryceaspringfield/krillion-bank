@@ -1,5 +1,3 @@
-# Exploration: opens Krillion, enters multiplayer, joins the first live room, and saves a screenshot and the page text at each step
-# and every 5 s for 2 minutes in a room, to learn where the room shows other players' answers and tiers.
 import time, json
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/explore/'
@@ -15,7 +13,6 @@ with sync_playwright() as pw:
     p.goto('https://playdaily.org/krillion', wait_until='domcontentloaded'); time.sleep(4); snap(p, '0_home')
     print('click', p.evaluate(CLICK, '^PLAY MULTIPLAYER')); time.sleep(5); snap(p, '1_lobby')
     print('url', p.url)
-    # the first button naming a room or a join
     print('join', p.evaluate(CLICK, '^OPEN WATER\\n')); time.sleep(6); snap(p, '2_room')
     for i in range(36):
         time.sleep(5); snap(p, f'3_t{i:02d}')

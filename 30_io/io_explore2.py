@@ -1,5 +1,3 @@
-# Second look at krillion.io in real Chrome on Xvfb, ads blocked: the daily's first screen, then Puffer Party's lobby and a casual
-# (unrated) room. Logs krillion.io and party.krillion.io requests and answers, websocket frames, and each page's text and buttons.
 import time, json, os, re
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/30_io/explore2/'; os.makedirs(D, exist_ok=True)

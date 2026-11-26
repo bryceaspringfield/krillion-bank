@@ -1,5 +1,3 @@
-# Opens playdaily.org/krillion, lists its buttons, and clicks into each mode whose button names Blitz, Duel, race, or krillocity; saves
-# each step's text, screenshot, and every /api/krillion request and response and websocket frame to multi/explore_modes/.
 import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 O = '/home/baspring/projects/independent/krillion/40_multi/explore_modes/'
@@ -24,7 +22,7 @@ with sync_playwright() as pw:
             p.wait_for_timeout(6000)
             open(O + f'{name}_{i}.txt', 'w').write(p.evaluate('() => document.body.innerText')); p.screenshot(path=O + f'{name}_{i}.png')
             print(name, i, 'buttons', p.evaluate(BTN), flush=True)
-        for k in range(int(os.environ.get('WATCH', 12))):  # watch the mode run: click a start or ready button if one shows, and type a few answers into a live input
+        for k in range(int(os.environ.get('WATCH', 12))):
             p.evaluate(CLICK, '^(START|READY|GO|FIND|QUEUE|RACE|JOIN|NEXT|CONTINUE)')
             for w in ['apple', 'dog', 'red', 'paris', 'john']:
                 try:

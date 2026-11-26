@@ -1,4 +1,3 @@
-# Checks whether krillion.io's solo Unlimited Classic mode asks for a bot check (Turnstile) before a dive; answers nothing.
 import time
 from playwright.sync_api import sync_playwright
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''

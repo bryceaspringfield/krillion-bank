@@ -1,7 +1,3 @@
-# Scores the newer test answers ("Kirk's Dik-Dik", "Ys") on every bank prompt still lacking them, at the site's pace: one request at a
-# time, waiting the Retry-After a 429 states (the answer endpoint has limited requests since 2026-11-03 23:50 ET). Tickets come from
-# deals: Classic deals for the Classic prompts, Endless deals at 60 to 260 km for the prompts only Endless dealt (bank5.jsonl).
-# Results go to assfish2.jsonl {id, text, all, results}, one line a prompt; a rerun resumes.  Usage: k_test_paced.py
 import glob, json, random, time
 from curl_cffi import requests
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'

@@ -1,5 +1,4 @@
 #!/bin/bash
-# Copies files to the Mint's ~/krillion through the relay (port 2223). Usage: mint_put.sh FILE [FILE ...]
 K=$HOME/.ssh/cluster_to_laptop_ed25519
 O="-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=$HOME/.ssh/known_hosts_laptop -o ConnectTimeout=20"
 LP=$((23300 + RANDOM % 500))

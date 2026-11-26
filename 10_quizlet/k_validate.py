@@ -1,10 +1,3 @@
-# Checks every answer on the bank page (k_browse.py writes the rows it shows to .temp/val_rows.json) and writes .temp/validate.json,
-# {prompt key: {answer lowercased: [valid, display form]}}, which k_browse.py applies: an invalid answer leaves the page, and each kept
-# answer takes its display form (capitalization). An answer is trusted when a krillion.io answer sheet lists it for the prompt, or when
-# Puffer Party games accepted it for the prompt in 2 or more rounds; a letter rule ("starting with", "ending with", "containing" a quoted
-# string) is checked in code; every other answer, and every all-lowercase answer to a prompt naming no word or letter, goes to a free model
-# (llm_api.py: Groq, Cerebras, and Cloudflare in parallel) in batches of up to 60 a prompt. Verdicts are cached in
-# .temp/validate_cache.jsonl, so a rerun asks only about new answers.
 import json, re, glob, hashlib, subprocess, sys, os, threading, queue, time
 from collections import defaultdict
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
@@ -78,7 +71,6 @@ def ask(route):
             C.write(json.dumps(c, ensure_ascii=False) + '\n'); C.flush(); cache[h] = c
 ts = [threading.Thread(target=ask, args=(r_,)) for r_ in ROUTES for _ in range(2)]
 [t.start() for t in ts]; [t.join() for t in ts]
-# apply the model's verdicts: an answer named invalid leaves; a valid one takes the model's spelling when it differs only in case
 nbad = 0
 for c in cache.values():
     res = out.get(key(c['q']))

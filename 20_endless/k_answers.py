@@ -1,5 +1,3 @@
-# Writes endless/answers.json: for each bank prompt (key: lowercase letters and digits only), the answers to try, best tier first.
-# Order: answers the scoring endpoint confirmed (sweep hits, test answers, Bryce's verdicts) by tier, then the game's listed answers by tier.
 import glob, json, re
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 TIER = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0}
@@ -20,8 +18,6 @@ for f in glob.glob(D + 'sweep/hits_*.tsv'):
     for l in open(f):
         p = l.rstrip('\n').split('\t')
         if len(p) == 4 and p[2] in TIER: add(p[0], p[1], TIER[p[2]], 1)
-# multiplayer reveals (cluster rooms, our own answers, and the Mint game's copy): every answer another player scored joins the bank
-# prompt of the same wording, else a prompt of its own
 MT = {'ONE IN A KRILLION': 5, 'DEEP CUT': 4, 'RARE': 3, 'SCHOOLER': 2, 'TOO CLEVER': 1, 'PLANKTON': 0}
 bykey = {key(q): pid for pid, q in bank.items()}
 import sys; sys.path.insert(0, D); from k_match import Matcher

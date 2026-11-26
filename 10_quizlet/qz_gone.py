@@ -1,4 +1,3 @@
-# Opens each set ID given (press-and-hold check passed) and prints its status and title, to confirm a deleted set is gone.
 import sys, time, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from w_hold import hold, open_page

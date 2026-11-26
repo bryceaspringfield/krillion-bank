@@ -1,4 +1,3 @@
-# Opens both pages headless, types a search letter by letter, and prints page errors and the time to the redraw.
 import sys, time
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'

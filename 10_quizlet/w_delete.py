@@ -1,4 +1,3 @@
-# Runs on the work laptop (chat Chrome, CDP 9360): deletes a Quizlet set through its page's Más menu.  Usage: w_delete.py SET_ID
 import os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from w_hold import hold, open_page

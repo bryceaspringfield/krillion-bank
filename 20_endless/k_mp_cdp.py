@@ -1,6 +1,3 @@
-# Plays the multiplayer room already open in the Mint's chat Chrome (port 9360) over its debugging port, without focus: on each prompt it
-# types the best answer from answers.json, matched exactly or, for a reworded prompt, by the closest bank prompt, and the next one each
-# time the game says an answer was not accepted. Log: ~/krillion/mp_log.tsv.  Usage: ~/saas_venv/bin/python k_mp_cdp.py
 import json, os, re, subprocess, time, difflib
 from playwright.sync_api import sync_playwright
 H = os.path.expanduser('~/krillion/')
@@ -31,9 +28,6 @@ STATE = '''() => {
           head: i >= 0 ? t[i] : '', others: (() => { const t = document.body.innerText.split('\\n').map(x => x.trim()); let n = 0;
     for (let i = 0; i < t.length; i++) if (t[i] === 'ANSWERED' && t[i - 1] !== '(you)') n++; return n; })(), st: [...document.querySelectorAll('[role=status]')].map(e => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')};
 }'''
-# each reveal's rows (rank, player, answer, tier, points); player names are dropped when written
-# a MutationObserver in the page records each reveal the moment it renders (it shows only briefly) into window.__kr2, keyed by prompt,
-# keeping the longest list; the bot drains it with DRAIN
 WATCH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'watch.js')).read()
 DRAIN = '''() => { const k = window.__kr2 || {}; const out = {}; const now = Date.now();
   for (const q in k) out[q] = k[q]; window.__kr2 = {}; return out; }'''
@@ -68,7 +62,7 @@ with sync_playwright() as pw:
             cur = (S['head'], S['prompt']); sent = set(); t0 = time.time()
             todo, match, sc = answers_for(S['prompt'])
             log(S['head'], S['prompt'], 'match', sc, match, 'answers', len(todo))
-        if S['prompt'] and S['inp'] and todo and (S['others'] >= 1 or time.time() - t0 > 10):  # wait for another player's answer or 10 s
+        if S['prompt'] and S['inp'] and todo and (S['others'] >= 1 or time.time() - t0 > 10):
             a = todo.pop(0); page.evaluate(TYPE, a); time.sleep(0.05); page.evaluate(CLICK, '^DIVE$'); sent.add(a)
             for _ in range(20):
                 time.sleep(0.15); S2 = page.evaluate(STATE)

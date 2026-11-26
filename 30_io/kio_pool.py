@@ -1,11 +1,3 @@
-# One long allocation runs many fleet groups (2026-11-09): a group is kio_fleet.sbatch run as a process with POOL=1, its own EGRESS, K,
-# FIRST, PHI, and V6, and the id <pool job>_<group>, which kio_light.py and kio_live.py count as running while the pool job runs. Each
-# Slurm job (a group a job, 3-hour links, 14-minute page writer links, restarts for new code) had waited in the queue minutes to hours.
-#   30_io/pool/groups.tsv   name, pool (a or b), egress, K, FIRST, PHI, V6, REQUIRE (an address prefix: 18.29. keeps a phone on MIT
-#                           SECURE, never cellular); read every 10 s: a new line starts a group, a removed or changed
-#                           line stops it (SIGTERM: the bots leave their seats), and a group which exits restarts after a pause
-#   code changes            a group older than kio_light.py or kio_fleet.sbatch restarts, one every 20 s
-#   page writer             pool a also keeps kio_live.py running (under the writer's lock, so one writer pushes at a time)
 import os, signal, subprocess, sys, time
 H = '/home/baspring/projects/independent/krillion/'
 GROUPS = H + '30_io/pool/groups.tsv'; LOGS = H + '99_overall/output/logs/'
@@ -64,9 +56,8 @@ while True:
     for n, pr in list(procs.items()):
         if pr['p'].poll() is not None:
             ran = now - pr['t']; del procs[n]
-            backoff[n] = now + (30 if ran > 120 else 300)  # a group failing at once (a dead egress) waits 5 minutes
+            backoff[n] = now + (30 if ran > 120 else 300)
             log('ended', n, 'after', int(ran), 's')
-        # a group alive 90 s after SIGTERM is killed (2026-11-09: 74 groups reran their bots after SIGTERM, read from an edited script)
         elif pr['stopping'] and now - pr['stopping'] > 90:
             try: os.killpg(pr['p'].pid, signal.SIGKILL)
             except ProcessLookupError: pass
@@ -76,12 +67,8 @@ while True:
         if n not in procs and now >= backoff.get(n, 0): start(n, cfg)
     newest = max(os.path.getmtime(f) for f in CODE)
     old = [n for n, pr in procs.items() if pr['t'] < newest and not pr['stopping']]
-    # new code rolls out once it has gone 10 minutes without another change: each rollout restarts every group, and a group takes about
-    # 5 minutes to seat its bots again (2026-11-09: ten edits in an hour kept the fleet restarting, 98 bots seated at 20:00 ET)
     if old and now - last_roll > 20 and now - newest > 600: stop(old[0], 'new code'); last_roll = now
     if W[0] is not None and W[0].poll() is not None: log('writer ended; restarting'); W[0] = writer()
-    # a pool of this slot started later (its successor, queued to begin 47 hours in, or a replacement given more memory) takes over: this
-    # one ends and its groups leave their seats; the start time decides, since a replacement has a higher job id than the successor
     q = subprocess.run(['squeue', '-u', os.environ.get('USER', 'baspring'), '-h', '-t', 'R', '-n', f'krill_pool_{SLOT}', '-o', '%S %i'], capture_output=True, text=True).stdout.split('\n')
     runs = [(s, int(j)) for s, _, j in (l.partition(' ') for l in q) if j.isdigit()]
     me = next((r for r in runs if r[1] == int(JOB)), None)

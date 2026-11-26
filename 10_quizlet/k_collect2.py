@@ -1,13 +1,9 @@
-# Deals Krillion Classic games on W threads until STOP_N deals bring at most STOP_MAX prompts the bank lacks and every prompt has had the
-# test answers (TEST, in order) scored; saves each new prompt's answer list, scores Bryce's own answers (seeds*.txt) whenever a deal holds
-# their prompt, and writes the test answers' tiers to assfish.jsonl.
-# Usage: k_collect2.py WORKERS OUT.jsonl VERDICTS.jsonl
 import random, os, glob, json, re, sys, threading, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from curl_cffi import requests
 
 W, out, vout = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-SN, SMAX = int(os.environ.get('STOP_N', 100)), int(os.environ.get('STOP_MAX', 2))  # stop once the last SN deals bring at most SMAX new prompts
+SN, SMAX = int(os.environ.get('STOP_N', 100)), int(os.environ.get('STOP_MAX', 2))
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 H = {'referer': 'https://playdaily.org/krillion', 'origin': 'https://playdaily.org'}
 API = 'https://playdaily.org/api/krillion/'
@@ -16,9 +12,9 @@ seen, scored = set(), set()
 for f in glob.glob(D + 'bank*.jsonl'):
     for l in open(f):
         seen.add(json.loads(l)['id'])
-TEST = ["Kirk's Hairy Assfish", "Kirk's assfish", "assfish", "Kirk's Dik-Dik", "Ys"]  # then the world's 50 most common first names (names_test.json)
+TEST = ["Kirk's Hairy Assfish", "Kirk's assfish", "assfish", "Kirk's Dik-Dik", "Ys"]
 _N = json.load(open('/home/baspring/projects/independent/krillion/10_quizlet/names_test.json')); TEST = TEST + _N['names']
-tested = set()  # prompt ids whose test answers were all scored
+tested = set()
 try:
     for l in open(D + 'assfish.jsonl'):
         v = json.loads(l); tested.add(v['id']) if v.get('all') else None
@@ -43,7 +39,7 @@ def seeds():
 
 MODE = os.environ.get('MODE', 'classic')
 DEPTH = tuple(int(x) for x in os.environ.get('DEPTH', '90000,260000').split(','))
-history = []  # (time, new count) per finished deal, in finishing order
+history = []
 stop = threading.Event()
 
 tl = threading.local()
@@ -83,7 +79,7 @@ def test(p, ticket):
             try:
                 r = s.post(API + 'answer', json={'promptId': p['id'], 'ticket': ticket, 'answer': ans}, headers=H, timeout=30)
                 if r.status_code == 200:
-                    res.append({**r.json(), 'sent': ans}); break  # answer: the game's spelling; sent: as typed
+                    res.append({**r.json(), 'sent': ans}); break
             except Exception:
                 pass
             time.sleep(5)
@@ -91,7 +87,7 @@ def test(p, ticket):
     with lock:
         ok = len(res) == len(TEST)
         if not ok:
-            tested.discard(p['id'])  # dealt again later
+            tested.discard(p['id'])
         with open(D + 'assfish.jsonl', 'a') as f:
             f.write(json.dumps({'id': p['id'], 'text': p['text'], 'all': ok, 'results': res}, ensure_ascii=False) + '\n')
 
@@ -106,13 +102,13 @@ def fetch(s, p, ticket, k):
     with lock, open(out, 'a') as f:
         f.write(json.dumps({**p, 'answers': a, 'got': time.strftime('%Y-%m-%d %H:%M')}, ensure_ascii=False) + '\n')
 
-pool = ThreadPoolExecutor(int(os.environ.get('POOL', 128)))  # answer lists wait on each round's clock; the deals go on meanwhile
+pool = ThreadPoolExecutor(int(os.environ.get('POOL', 128)))
 
 def worker(k):
     s = requests.Session(impersonate='chrome')
     while not stop.is_set():
         try:
-            if MODE == 'endless':  # one prompt a deal, at a random depth in metres
+            if MODE == 'endless':
                 r = s.post(API + 'deal', json={'mode': 'endless', 'depth': random.randint(*DEPTH), 'recent': []}, headers=H, timeout=30)
             else:
                 r = s.post(API + 'deal', json={'mode': 'classic', 'recent': []}, headers=H, timeout=30)
@@ -141,10 +137,9 @@ def worker(k):
             print(k, 'deal', n, 'new', len(new), 'bank', tot, 'untested', left, flush=True)
             if n >= 3 and all(c == 0 for _, c in history[-3:]):
                 print('note: 3 deals in a row with no new prompt, bank', tot, flush=True)
-            # 3 empty deals in a row came by chance after 21 deals at about 15% unseen; stop once 100 deals (700 prompts) bring at most 2 new
             if n >= SN and sum(c for _, c in history[-SN:]) <= SMAX and left == 0:
                 print(f'STOP: the last {SN} deals brought', sum(c for _, c in history[-SN:]), 'new prompts, bank', tot, flush=True); stop.set()
-        time.sleep(float(os.environ.get('PAUSE', 0)))  # seconds between a worker's deals; the site answered 1,196 deals a second with no refusal (2026-11-03)
+        time.sleep(float(os.environ.get('PAUSE', 0)))
 
 ts = [threading.Thread(target=worker, args=(k,)) for k in range(W)]
 for t in ts:

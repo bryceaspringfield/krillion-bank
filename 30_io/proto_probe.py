@@ -1,6 +1,3 @@
-# Records how krillion.io's Puffer Party page talks to the game server, for the light client: every request to party.krillion.io and
-# krillion.io/api (method, URL, headers, body, reply), every websocket and its frames sent and received, from page load through joining a
-# public room by code, one answer typed on the bot's turn, and leaving. Writes io/proto/net.jsonl.
 import json, os, re, sys, time
 from playwright.sync_api import sync_playwright
 sys.path.insert(0, '/home/baspring/projects/independent/krillion/30_io'); from io_common import H, CLICK, launch, tick
@@ -41,7 +38,6 @@ with sync_playwright() as pw:
             hit = p.evaluate(CLICK, "^(READY|I'M READY|IM READY|PLAY|PLAY NEXT|JOIN NEXT|JOIN GAME|NEXT GAME|COUNT ME IN|READY UP)")
             if hit: clicked += 1; rec(kind='note', body='clicked ' + hit)
         box = [x for x in p.locator('input:visible:enabled, textarea:visible:enabled').all() if not re.search('say something|ring calls|code', (x.get_attribute('placeholder') or '').lower()) and (x.get_attribute('maxlength') or '') != '4']
-        # the guest token: does a plain GET renew it once the captcha is done?
         if int(time.time()) % 60 == 0: rec(kind='note', body='token GET ' + str(p.evaluate("async () => { const r = await fetch('/api/party/token'); return r.status + ' ' + (await r.text()).slice(0, 160); }")))
         if False:
             try: box[0].fill('assfish'); box[0].press('Enter'); typed += 1; rec(kind='note', body='typed assfish'); p.wait_for_timeout(2000)

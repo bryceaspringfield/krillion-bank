@@ -1,4 +1,3 @@
-# Test: write into the answer box by the accessibility insertText call, report the DIVE button's state, press it, and print the result.
 import pyatspi, sys, time
 d = pyatspi.Registry.getDesktop(0)
 ff = next(d.getChildAtIndex(i) for i in range(d.childCount) if d.getChildAtIndex(i).name == 'Firefox')

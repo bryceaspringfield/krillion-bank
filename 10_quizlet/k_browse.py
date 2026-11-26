@@ -1,12 +1,9 @@
-# Builds krillion_bank.html: every collected Krillion prompt with every answer the game lists, by tier, Bryce's own answers and the
-# tiers the game gave them, and the test answers' results (assfish.jsonl). Usage: k_browse.py [OUT]
 import glob, json, sys, time
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 out = sys.argv[1] if len(sys.argv) > 1 else D + 'krillion_bank.html'
 bank = {}; seen = {}
-GAMESP = set()  # answers as a game spelled them (lowercased), for the spelling review below
-SHEET = set()   # spellings on a game's own answer lists (the banks and krillion.io's sheets), as written: the game's wording, which
-# leads over anything a player typed in multiplayer (2026-11-23: Romé, Tokyo!, Bunny!!, Ja-pan)
+GAMESP = set()
+SHEET = set()
 for f in sorted(glob.glob(D + 'bank*.jsonl')):
     for l in open(f):
         r = json.loads(l); seen[r['id']] = seen.get(r['id'], 0) + 1
@@ -15,7 +12,7 @@ for f in sorted(glob.glob(D + 'bank*.jsonl')):
 data = {x['q']: x for x in json.load(open(D + 'krillion_data.json'))}
 test = {}
 try:
-    for f in ['assfish.jsonl', 'assfish2.jsonl']:  # the first three test answers, then Kirk's Dik-Dik and Ys
+    for f in ['assfish.jsonl', 'assfish2.jsonl']:
         for l in open(D + f):
             v = json.loads(l)
             if v.get('all'):
@@ -27,9 +24,6 @@ rows = []
 for i, b in bank.items():
     d = data.get(b['q'], {})
     rows.append({'q': b['q'], 'cat': b['cat'], 'n': seen.get(i, 1), 'a': b['a'], 'mine': d.get('mine', []), 'mt': d.get('tier', []), 'test': test.get(i, [])})
-# Every answer we know is scored joins its prompt's tier rows: test answers (refused ones under Not accepted, tier 6), sweep hits,
-# your own answers, and multiplayer reveals (multi/answers.jsonl, multi/ours.jsonl); a multiplayer prompt worded apart from every
-# bank prompt gets a row of its own.
 import os, re
 TI = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0, 'miss': 6,
       'ONE IN A KRILLION': 5, 'DEEP CUT': 4, 'RARE': 3, 'SCHOOLER': 2, 'TOO CLEVER': 1, 'PLANKTON': 0}
@@ -38,21 +32,17 @@ byid = dict(zip(bank, rows)); bykey = {key(r['q']): r for r in rows}
 sys.path.insert(0, D); from k_match import Matcher
 MATCH = Matcher([r['q'] for r in rows])
 for r in rows: r['alt'] = []
-# each card's answers indexed by lower case, built once and kept current on append: a rebuild per answer took the build past 30 minutes
-# on cards of 41,279 answers (2026-11-12)
 IDX = {}
 def idx(r, f):
     k_ = (id(r['a' if f == 'a' else 'io']), f)
     if k_ not in IDX: IDX[k_] = {a[1].lower(): a for a in r[f]}
     return IDX[k_]
 def add(r, ans, t):
-    if ans.lower() == "kirk's hairy assfish": ans = "Kirk's Hairy Assfish"  # one spelling of the test answer on the page
+    if ans.lower() == "kirk's hairy assfish": ans = "Kirk's Hairy Assfish"
     have = idx(r, 'a')
     a = have.get(ans.lower())
     if a is None: r['a'].append([t, ans]); have[ans.lower()] = r['a'][-1]
     elif a[0] == 6 and t != 6: a[0] = t
-# an answer the game autocorrected also counts as typed: the typed form joins the tier of the game's spelling. Test results saved
-# before 2026-11-07 kept only the game's spelling; their typed form is the test answer spelled the same in letters and digits.
 import difflib
 TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", "assfish", "Kirk's Dik-Dik", "Ys"]
 _N = json.load(open(D + 'names_test.json')); TESTS += _N['names']
@@ -88,8 +78,6 @@ for f in ['../40_multi/answers.jsonl', '../40_multi/ours.jsonl']:
         add(r, v['answer'], TI[v['tier']]); mp += 1; GAMESP.add(v['answer'].lower())
         if f.endswith('ours.jsonl'): add_typed(r, v['answer'], v.get('sent'), TI[v['tier']])
         if f.endswith('answers.jsonl') and v.get('rank') == 1: r['n'] += 1
-# Krillocity's daily prompts (multi/k_blitz_daily.py) by prompt id; Duel and Krillocity race prompts and scored answers (multi/k_modes.py)
-# by wording, each shown prompt one sighting
 def row_for(q, cat=''):
     r = bykey.get(key(q))
     if r is None:
@@ -107,14 +95,11 @@ for l in (open(D + '../40_multi/modes_prompts.jsonl') if os.path.exists(D + '../
 for l in (open(D + '../40_multi/modes_answers.jsonl') if os.path.exists(D + '../40_multi/modes_answers.jsonl') else []):
     v = json.loads(l)
     if v.get('prompt') and v.get('answer') and v.get('tier') in BT: rr = row_for(v['prompt']); add(rr, v['answer'], BT[v['tier']]); add_typed(rr, v['answer'], v.get('sent'), BT[v['tier']], False)
-# krillion.io's answer sheets (io/io_pull.py) and Puffer Party answers (io/io_party.py) join the card of the same prompt (row_for); an
-# answer only krillion.io accepts is marked io, since that site judges answers apart from playdaily.org
 def add_io(r, ans, t):
     have = idx(r, 'a')
     a = have.get(ans.lower())
     if a is None: r['a'].append([t, ans, 'io']); have[ans.lower()] = r['a'][-1]
     elif a[0] == 6 and t != 6: a[0] = t
-    # krillion.io's own answers and tiers, kept apart for the krillion.io-only bank (IO_ONLY)
     r.setdefault('io', []); io = idx(r, 'io'); b = io.get(ans.lower())
     if b is None: r['io'].append([t, ans]); io[ans.lower()] = r['io'][-1]
     elif b[0] == 6 and t != 6: b[0] = t
@@ -126,14 +111,10 @@ for l in (open(D + '../30_io/io_bank.jsonl') if os.path.exists(D + '../30_io/io_
     r.setdefault('ioq', v['text']); r['io_n'] = r.get('io_n', 0) + 1
     for t, x, sc in v['answers']:
         if t >= 0: add_io(r, x, t); GAMESP.add(x.lower()); SHEET.add(x.strip())
-# Puffer Party answers on krillion.io (io/io_party.py): each joins the krillion.io card of the same prompt, else a Puffer Party card;
-# refused answers go under Not accepted
 npy = 0
-# only the multiplayer answers io_common.party_good() keeps (accepted in 2+ rooms, or filed by the category's event since 2026-11-09
-# 19:00 ET, and not filed at a category change), in their most common spelling; a refused answer only when filed by event
 sys.path.insert(0, D + '../30_io'); from io_common import party_good, key as io_key
 PG = party_good()
-for l in (x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in open(f, errors='replace')):  # streamed: 4.5 GB on 2026-11-12
+for l in (x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in open(f, errors='replace')):
     try: v = json.loads(l)
     except ValueError: continue
     if not v.get('category') or v.get('tier') not in TI or not v.get('answer'): continue
@@ -146,11 +127,7 @@ for l in (x for f in glob.glob(D + '../30_io/party_answers_*.jsonl') for x in op
     r = row_for(v['category'], 'krillion.io · Puffer Party'); r.setdefault('ioq', v['category'])
     add_io(r, v['answer'], TI[v['tier']]); npy += 1; GAMESP.add(v['answer'].lower())
     if v.get('ours'): add_typed(r, v['answer'], v.get('sent'), TI[v['tier']], False)
-    # our bots' typed text (often misspelled on purpose, e.g. zmbia for Zambia) is no answer of its own: the game's spelling is listed (2026-11-10)
     rk = (v.get('room'), v['category'], v.get('ts', '')[:13]); r.setdefault('rounds', set()).add(rk)
-# the game masks profanity in the browser, and the listener read masked answers until 2026-11-06 ("Moby ****"): each masked answer
-# takes the one answer of its prompt, else of every prompt, which fits its mask (a run of n asterisks stands for n characters);
-# a masked answer with no such answer is dropped, since it names no answer
 def unmask_rows():
     pat = lambda a: re.compile(re.sub(r'(\\\*)+', lambda m: '\\S{%d}' % (len(m.group(0)) // 2), re.escape(a)), re.I)
     every = {}
@@ -172,26 +149,19 @@ def unmask_rows():
             else: dropped += 1
         r['a'] = keep
     return fixed, dropped
-IDX.clear()  # the indexes end here: unmask_rows() and later steps replace the answer lists
+IDX.clear()
 nfix, ndrop = unmask_rows()
-# Puffer Party rounds: one a room, category, and hour
 for r in rows:
     if 'rounds' in r: k_ = len(r.pop('rounds')); r['n'] += k_; r['io_n'] = r.get('io_n', 0) + k_
-# the bank holds krillion.io's data alone (IO_ONLY, 2026-11-07): playdaily.org's prompts, wordings, and tiers differ from krillion.io's (of
-# the 627 answers both sites list on their 16 shared prompts, 400 share a tier); IO_ONLY=0 restores both sites
 IO_ONLY = os.environ.get('IO_ONLY', '1') == '1'
-allrows = list(rows)  # every playdaily.org prompt still names categories for the krillion.io prompts with none
+allrows = list(rows)
 if IO_ONLY:
     rows = [r for r in rows if r.get('io') or r.get('io_n')]
     for r in rows: r.update(q=r.get('ioq', r['q']), a=r.get('io', []), n=r.get('io_n', 0), alt=[], mine=[], mt=[], test=[])
-# the answer validator (k_validate.py) reads the rows shown here and writes verdicts; an invalid answer leaves, a kept one takes its
-# display form (capitalization)
 os.makedirs(D + '.temp', exist_ok=True)
-# refused answers (tier 6) are not kept: an answer accepted anywhere has already taken its tier in add()
 nmiss = sum(1 for r in rows for x in r['a'] if x[0] == 6)
 for r in rows: r['a'] = [x for x in r['a'] if x[0] != 6]
 print('refused answers dropped', nmiss)
-# the temporary file is this process's own: the private and public builds run at once, and a shared name left one with no file to rename
 VT = D + '.temp/val_rows.json.t%d' % os.getpid()
 with open(VT, 'w') as fh: json.dump([{'q': r['q'], 'a': [[x[0], x[1]] for x in r['a']]} for r in rows], fh, ensure_ascii=False)
 os.replace(VT, D + '.temp/val_rows.json')
@@ -206,9 +176,6 @@ for r in rows:
         keep.append(x)
     r['a'] = keep
 print('validator dropped', nbadv, 'answers')
-# one spelling an answer (2026-11-10): answers equal once accents, case, punctuation, and spaces are dropped ("Sao Tome And Principe",
-# "São Tomé and Príncipe") merge into one, at the best tier any spelling earned, spelled the same on every card: the spelling with the
-# most accented letters, then the most punctuation, then the fewest capitalized small words (and, of, the), then the most frequent
 import unicodedata, collections
 fold = lambda t: re.sub(r'[^a-z0-9]', '', unicodedata.normalize('NFKD', t).encode('ascii', 'ignore').decode().casefold())
 SMALL = {'and', 'of', 'the', 'a', 'an', 'in', 'on', 'at', 'to', 'for', 'de', 'la', 'le', 'du', 'des', 'y', 'e'}
@@ -220,10 +187,6 @@ def sp_score(s, n):
     w = s.split()
     return (s[:1].isupper() or not s[:1].isalpha(), sum(1 for c in s if ord(c) > 127 and c.isalpha()), sum(1 for c in s if not c.isalnum() and c != ' '),
             -sum(1 for x in w[1:] if x.lower() in SMALL and x[:1].isupper()), n, -len(s))
-# Which spelling leads (2026-11-23). A spelling on a game's own answer list (SHEET) leads over every typed one. Among typed spellings,
-# one with accents or punctuation leads only when it is common, at least a fifth as frequent as the answer's most frequent spelling:
-# a rarer one is a stray (Ja-pan and Tokyo! beat Japan and Tokyo on punctuation alone, Romé beat Rome on its accent). A typed
-# spelling's closing exclamation and question marks are dropped (Bunny!!).
 def sp_pick(c_):
     sheet = {s: n for s, n in c_.items() if s in SHEET}
     if sheet: return max(sheet.items(), key=lambda kv: sp_score(*kv))[0]
@@ -233,7 +196,7 @@ def sp_pick(c_):
     return best.rstrip('!?').rstrip() or best
 CANON = {k_: sp_pick(c_) for k_, c_ in seen_sp.items() if k_}
 nmerge = 0
-def merge(lst, ti, ai):  # ti, ai: the entry's tier and answer positions; a merged entry keeps io only when every spelling had it
+def merge(lst, ti, ai):
     global nmerge
     out = {}
     for x in lst:
@@ -249,9 +212,6 @@ for r in rows:
     if 'io' in r: r['io'] = merge(r['io'], 0, 1)
     r['test'] = merge(r['test'], 1, 0)
 print('spellings merged', nmerge)
-# misspellings (2026-11-10: 16,357 near pairs on the cards, e.g. switerland, choclate, german shepard): an answer no game spelled so, or
-# an all-lowercase one, merges into the closest answer on the same card a game spelled, at a folded similarity of 0.88 or more, both 5
-# or more letters with the same digits, at the better tier; candidates share the first letter and lie within 2 letters in length
 GKEY = {fold(x) for x in GAMESP}
 nmisp = 0
 def fix_misspellings(lst, ti, ai):
@@ -283,8 +243,6 @@ for r in rows:
     r['a'] = fix_misspellings(r['a'], 0, 1)
     if 'io' in r: r['io'] = fix_misspellings(r['io'], 0, 1)
 print('misspellings merged into the game spelling', nmisp)
-# standard categories: the game's own (playdaily.org's slugs and multiplayer's labels) mapped to 16; a prompt with none (krillion.io's
-# sheets and Puffer Party, a new multiplayer wording) takes the category of its closest playdaily.org prompt, else General knowledge
 STD = {'Animals & nature': 'animals, nature, plants-fungi, earth, ANIMALS',
        'Food & drink': 'food-drink, cuisine, FOOD & DRINK',
        'Places': 'countries, cities, landmarks, places, geography-places, geography-features, PLACES, LANDMARKS, COUNTRIES, THE WORLD',
@@ -306,7 +264,7 @@ IOSTD = {'Lexicon pack': 'Words & letters', 'Movies pack': 'Film & TV', 'Geograp
 for r in rows:
     r['src'] = 'krillion.io' if r['cat'].startswith('krillion.io') else ''
     r['cat'] = IOSTD.get(r['cat'].split(' · ')[-1]) if r['src'] else RAW.get(r['cat'].strip())
-stdc = lambda c: c if c in STD else RAW.get((c or '').strip())  # a card's standard category, whether mapped yet or not
+stdc = lambda c: c if c in STD else RAW.get((c or '').strip())
 known = [r for r in allrows if not (r['cat'] or '').startswith('krillion.io') and stdc(r['cat'])]
 CM = Matcher([r['q'] for r in known]); kc = {key(r['q']): stdc(r['cat']) for r in known}
 for r in rows:
@@ -314,11 +272,11 @@ for r in rows:
         k2, sc = CM.best(r['q'], 0.5); r['cat'] = kc[k2] if k2 else 'General knowledge'
 rows.sort(key=lambda r: (-r['n'], r['q'].lower()))
 if IO_ONLY:
-    for r in rows: r['src'] = ''  # every card is krillion.io's
+    for r in rows: r['src'] = ''
 for r in rows:
     for x in r['test']:
         if x[0].lower() == "kirk's hairy assfish": x[0] = "Kirk's Hairy Assfish"
-PUBLIC = os.environ.get('PUBLIC') == '1'  # the public site: personal answers stay in their tier rows, unmarked
+PUBLIC = os.environ.get('PUBLIC') == '1'
 if PUBLIC:
     for r in rows: r['mine'], r['mt'] = [], []
 built = time.strftime('%a, %b %-d, %Y, %-I:%M %p ET')

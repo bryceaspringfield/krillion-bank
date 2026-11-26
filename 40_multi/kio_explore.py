@@ -1,5 +1,3 @@
-# Exploration of krillion.io's multiplayer: opens the home page and /party, records the visible text, buttons, links, and every
-# request URL (to learn the API), then joins the first public room it can and snapshots the room every 5 s for 3 minutes.
 import time, json, os
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/kio_explore/'

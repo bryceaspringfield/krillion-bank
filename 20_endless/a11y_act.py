@@ -1,4 +1,3 @@
-# Test: press a button by its accessibility action (no focus, no mouse), then list the entry and buttons a second later.
 import pyatspi, sys, time
 d = pyatspi.Registry.getDesktop(0)
 ff = next(d.getChildAtIndex(i) for i in range(d.childCount) if d.getChildAtIndex(i).name == 'Firefox')

@@ -1,15 +1,13 @@
-# Plays in every public Krillion multiplayer room (one tab a room): submits the five test answers not yet scored on each prompt, and
-# writes each reveal to multi/answers.jsonl {ts, room, category, prompt, rank, answer, tier, points} and our scored answers to ours.jsonl.
 import time, json, re, os, sys
 from playwright.sync_api import sync_playwright
 OUT = '/home/baspring/projects/independent/krillion/40_multi/answers.jsonl'
 HOURS = float(os.environ.get('HOURS', '11.5'))
-ROOMS = {}  # room title: the regex of its lobby card; filled from the lobby every 5 minutes
-MAXROOMS = int(os.environ.get('MAXROOMS', '24'))  # one Chrome tab a room took 450 to 750 MB (2026-11-04); the sbatch sizes memory for this cap
-EXCLUDE = set(os.environ.get('EXCLUDE', '').split('|'))  # rooms left out, if any
+ROOMS = {}
+MAXROOMS = int(os.environ.get('MAXROOMS', '24'))
+EXCLUDE = set(os.environ.get('EXCLUDE', '').split('|'))
 CARDS = '''() => [...document.querySelectorAll('button, a')].filter(b => b.offsetParent && /prompts/.test(b.innerText)).map(b => b.innerText.trim().split('\\n')[0].trim())'''
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 40) : null; }'''
-TEST = ["Kirk's Hairy Assfish", "Kirk's assfish", "assfish", "Kirk's Dik-Dik", "Ys"]  # then the world's 50 most common first names (names_test.json)
+TEST = ["Kirk's Hairy Assfish", "Kirk's assfish", "assfish", "Kirk's Dik-Dik", "Ys"]
 _N = json.load(open('/home/baspring/projects/independent/krillion/10_quizlet/names_test.json')); TEST = TEST + _N['names']
 OURS = '/home/baspring/projects/independent/krillion/40_multi/ours.jsonl'
 key = lambda t: re.sub(r'[^a-z0-9]', '', t.lower())
@@ -52,8 +50,6 @@ def parse(t):
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
     ctx = b.new_context(viewport={'width': 1400, 'height': 1000})
-    # the game masks profanity in the browser (bad-words' clean() and a slur check, in one chunk of its script); the listener's copy
-    # returns each answer unmasked, since a masked answer ("Moby ****") records no answer
     UNMASK = re.compile(r'if\(!(\w+)\)return"";let\{text:\w+,hate:\w+\}=\w+\(\1\);if\(\w+\)return \1\.replace\(/\\S/gu,"\*"\);try\{return \w+\(\)\.clean\(\w+\)\}catch\{return \w+\}')
     def unmask(rt):
         try:
@@ -77,7 +73,6 @@ with sync_playwright() as pw:
     f = open(OUT, 'a'); g = open(OURS, 'a')
     sent = defaultdict(list); todo = defaultdict(list); tried = defaultdict(float); lastd = defaultdict(float); held = {}; mine = {}; missed = defaultdict(set); t0 = defaultdict(float)
     def submit(r, p):
-        # submits the next test answer for this prompt; the game accepts one answer a prompt and lets a refused one be replaced
         a = todo[r].pop(0)
         if not p.evaluate(TYPE, a): todo[r].insert(0, a); return
         before = p.evaluate(ST)['st']; p.evaluate(CLICK, '^DIVE$'); sent[r].append(a); tried[r] = time.time(); mine.setdefault((r, cur[r][1] if cur[r] else ''), set()).add(a.lower())
@@ -89,8 +84,6 @@ with sync_playwright() as pw:
     def flush(r):
         global n
         if pend[r]:
-            # the game may autocorrect the accepted answer (the last one sent): its reveal row is the exact match, else the row
-            # spelled the same in letters and digits, else the closest row at 0.75 or more; ours.jsonl keeps the typed form as sent
             import difflib
             acc = sent[r][-1] if sent[r] else None; ourrow = None
             if acc:
@@ -120,13 +113,13 @@ with sync_playwright() as pw:
                 if lost[r] > 40:
                     lost[r] = 0
                     try: ok = join(p, r)
-                    except Exception as e:  # a crashed tab gets a new tab, instead of ending the run
+                    except Exception as e:
                         print(time.strftime('%H:%M:%S'), r, 'tab lost:', str(e).split('\n')[0], flush=True)
                         try: p.close()
                         except Exception: pass
                         try: pages[r] = p = ctx.new_page(); ok = join(p, r)
                         except Exception: ok = None
-                    if ok is None:  # the room left the lobby: close its tab, and a later lobby scan reopens it if it returns
+                    if ok is None:
                         try: p.close()
                         except Exception: pass
                         del pages[r]; print(time.strftime('%H:%M:%S'), r, 'closed', flush=True)
@@ -142,7 +135,7 @@ with sync_playwright() as pw:
                     if a in sent[r] and a not in missed[r]:
                         missed[r].add(a); KNOWN.setdefault(key(s[2]), set()).add(a.lower())
                         g.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': r, 'prompt': s[2], 'answer': a, 'tier': 'miss', 'points': '0'}) + '\n'); g.flush()
-                if todo[r] and time.time() - tried[r] > 2 and (sent[r] or p.evaluate(ST)['others'] >= 1 or time.time() - t0[r] > 10): submit(r, p)  # first answer waits for another player's answer or 10 s
+                if todo[r] and time.time() - tried[r] > 2 and (sent[r] or p.evaluate(ST)['others'] >= 1 or time.time() - t0[r] > 10): submit(r, p)
             if time.time() - lastd[r] > 10:
                 try:
                     p.evaluate(WATCH)

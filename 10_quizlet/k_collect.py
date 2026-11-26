@@ -1,5 +1,3 @@
-# Deals Krillion Classic games over the site's own API and saves each prompt's answer list (JSON lines).
-# Usage: k_collect.py N_GAMES OUT.jsonl   (each game: one deal, then each prompt's answers once the site releases them)
 import json, sys, time, urllib.parse
 from curl_cffi import requests
 

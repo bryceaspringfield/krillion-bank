@@ -1,4 +1,3 @@
-# Reads an xwd dump (32-bit ZPixmap, as xwd writes on the Mint) and saves it as a PNG. Usage: xwdpng.py IN OUT [SCALE]
 import struct, sys
 from PIL import Image
 b = open(sys.argv[1], 'rb').read()

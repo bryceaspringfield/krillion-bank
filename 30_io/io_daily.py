@@ -1,5 +1,3 @@
-# Plays krillion.io's daily dive once a day in its own profile (io/profile_daily), typing each prompt's One in a Krillion answer from the
-# day's answer sheet (io/raw/daily/<date>.json, pulled first by io_pull.py), and records the day in io/daily_played.tsv.
 import json, os, time, subprocess
 from playwright.sync_api import sync_playwright
 from io_common import H, CLICK, launch, tick, key

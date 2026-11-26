@@ -1,4 +1,3 @@
-# Cluster test: is the saved Quizlet sign-in accepted, and does the create page open?
 import sys, time, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from w_hold import hold, open_page

@@ -1,5 +1,3 @@
-# Lists every multiplayer wording beside its matched bank prompt, and counts the word substitutions between them (after the shared lead
-# phrase), to learn the game's rewording rules.
 import json, glob, collections, sys, re, difflib
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'; sys.path.insert(0, D)
 from k_match import Matcher, key

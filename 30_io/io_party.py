@@ -1,15 +1,11 @@
-# Plays unrated Quick Play games of krillion.io's Puffer Party (Chrome on Xvfb, profile io/profile_party<N>): when it holds the puffer
-# it types up to 3 test answers a turn, then the lowest-tier answer known, and nothing once one other player is left; it records every accepted answer (event
-# pass, with its tier) of every player to 30_io/party_answers_<N>.jsonl (refused answers are not kept). Rejoins Quick Play when removed.
 import json, os, time, sys, threading, re, difflib
 from playwright.sync_api import sync_playwright
 from io_common import H, CLICK, launch, tick, key, answer_lists
 N = sys.argv[1] if len(sys.argv) > 1 else '1'
-# each bot's name is one of the most frequent English nouns (io/bot_names.json): bots 1 to 4 the first four, room bots 101 on the next
-_NOUNS = json.load(open('/home/baspring/projects/independent/krillion/30_io/bot_names.json'))['nouns']; _i = int(N) - 1 if int(N) < 100 else (4 + int(N) - 101 if int(N) < 200 else 100 + int(N) - 201)  # Quick Play bots 201 on take nouns 101 on
+_NOUNS = json.load(open('/home/baspring/projects/independent/krillion/30_io/bot_names.json'))['nouns']; _i = int(N) - 1 if int(N) < 100 else (4 + int(N) - 101 if int(N) < 200 else 100 + int(N) - 201)
 NAME = os.environ.get('PNAME') or _NOUNS[_i % len(_NOUNS)]
 HOURS = float(os.environ.get('HOURS', '11.5')); END = time.time() + HOURS * 3600; STALE = 180
-OUT = open(H + f'30_io/party_answers_{N}.jsonl', 'a')  # one file a bot: appends from several jobs to one NFS file interleave
+OUT = open(H + f'30_io/party_answers_{N}.jsonl', 'a')
 L, M = answer_lists(); print('answer lists', len(L), flush=True)
 S = {'me': None, 'holder': None, 'cat': None, 'used': set(), 'tried': set(), 'phase': None, 'room': None, 'removed': False, 'last': 0, 'act': time.time()}
 def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
@@ -23,7 +19,6 @@ class _Q:
 QUOTE = _Q()
 WORDS = [w.strip() for w in open('/usr/share/dict/words') if w.strip().isalpha() and w.strip().islower()]
 def lexicon(q):
-    # letter prompts (containing, starting, or ending with a quoted string) answered from the system word list, 7 to 12 letters first
     m = QUOTE.search(q)
     if not m: return []
     x = m.group(1).lower(); ql = q.lower()
@@ -33,8 +28,6 @@ def lexicon(q):
     else: return []
     ws = [w for w in WORDS if f(w) and w != x]
     return sorted(ws, key=lambda w: (not 7 <= len(w) <= 12, -len(w)))[:200]
-# a category with no bank prompt gets answers from a free model (Groq's gpt-oss-120b through llm_api.py), asked once a category and
-# cached in io/llm_answers.json; the call starts the moment the category shows, before the bot's turn
 import subprocess
 LLMF = H + '30_io/llm_answers.json'
 LLMC = json.load(open(LLMF)) if os.path.exists(LLMF) else {}
@@ -60,19 +53,18 @@ def prefetch(q):
 def on_frame(payload):
     try: m = json.loads(payload)
     except Exception: return
-    if not isinstance(m, dict): return  # a frame holding a bare number (a heartbeat) ended a run on 2026-11-06
+    if not isinstance(m, dict): return
     p = m.get('room') if m.get('t') == 'snap' else m.get('patch') or {}
     st = p.get('set', p) if m.get('t') == 'patch' else p
     if 'phase' in st: S['phase'] = st['phase']
-    # the players still in: alive and not removed, by the room's player list, then each out or leave event
     if isinstance(st.get('players'), list):
         S['alive'] = {x['id'] for x in st['players'] if isinstance(x, dict) and x.get('alive') and not x.get('removed')}
         S['all'] = {x['id'] for x in st['players'] if isinstance(x, dict) and not x.get('removed')}
-    if 'gameNumber' in st and st['gameNumber'] != S.get('game'): S['game'] = st['gameNumber']; S['alive'] = set(S.get('all', set()))  # a new game: everyone is in
+    if 'gameNumber' in st and st['gameNumber'] != S.get('game'): S['game'] = st['gameNumber']; S['alive'] = set(S.get('all', set()))
     if 'holderId' in st:
-        if st['holderId'] == S['me'] and S['holder'] != S['me']: S['turn_tests'] = 0  # a new turn of ours
+        if st['holderId'] == S['me'] and S['holder'] != S['me']: S['turn_tests'] = 0
         S['holder'] = st['holderId']
-    evs = p.get('events', []) or []; ecat = S['cat']  # events before a 'category' event belong to the category before it
+    evs = p.get('events', []) or []; ecat = S['cat']
     if st.get('category') and st['category'].get('text') != S['cat']:
         if not any(e.get('kind') == 'category' for e in evs): ecat = st['category']['text']
         S['cat'] = st['category']['text']; S['used'] = set(); S['tried'] = set(); S['act'] = time.time(); log('category', S['cat'])
@@ -89,7 +81,7 @@ def on_frame(payload):
                 OUT.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'room': S['room'], 'category': ecat, 'answer': a,
                                       'tier': e.get('tier'), 'why': e.get('why'), 'ours': who == S['me'],
                                       'sent': S.get('typed') if who == S['me'] else None}) + '\n'); OUT.flush()
-            elif who == S['me']:  # our own refused answer, kept only to skip tests already tried
+            elif who == S['me']:
                 TF.write(json.dumps({'ts': time.strftime('%Y-%m-%dT%H:%M:%S'), 'category': ecat, 'sent': S.get('typed') or a, 'ours': True}) + '\n'); TF.flush()
             if who == S['me']: log('ours', k, a, e.get('tier') or e.get('why'))
         if k in ('out', 'leave') and e.get('playerId') == S['me']: S['removed'] = k == 'leave'
@@ -99,14 +91,12 @@ def on_frame(payload):
 def on_resp(r):
     if 'cloudflare' in r.url and 'turnstile' in r.url and 'api.js' in r.url: log('turnstile script', r.status)
     if 'party/token' in r.url: log('token', r.status)
-    if 'krillion.io' in r.url and r.request.method == 'POST' and ('play' in r.url or 'join' in r.url or 'match' in r.url or 'queue' in r.url):  # Quick Play, Rated, or a room code
+    if 'krillion.io' in r.url and r.request.method == 'POST' and ('play' in r.url or 'join' in r.url or 'match' in r.url or 'queue' in r.url):
         try:
             d = r.json()
             if d.get('playerId'): S['me'] = d['playerId']; S['room'] = d.get('code'); S['removed'] = False; log('joined', S['room'], S['me'])
             elif d.get('error'): log('join refused', d.get('error')); S['removed'] = True
         except Exception: pass
-# the test answers (the playdaily.org bots' five assfish answers, then the world's 50 most common first names): each turn tries up to
-# TURN_TESTS of those not yet typed on the category (in any earlier round, from every bot's file), then the real answers
 TESTS = ["Kirk's Hairy Assfish", "Kirk's assfish", 'assfish', "Kirk's Dik-Dik", 'Ys'] + json.load(open(H + '10_quizlet/names_test.json'))['names']
 TURN_TESTS = 3
 TESTED = {}
@@ -119,7 +109,6 @@ for _f in __import__('glob').glob(H + '30_io/party_answers_*.jsonl') + __import_
 def choose():
     q = S['cat']; qs = [x.lower() for x in QUOTE.findall(q)]
     if qs:
-        # a prompt naming quoted letters matches only a prompt naming the same letters
         ks = [kk for kk in L if [x.lower() for x in QUOTE.findall(L[kk][0])] == qs]
         sc_ = {kk: difflib.SequenceMatcher(None, key(q), kk).ratio() for kk in ks}
         k = max(ks, key=sc_.get, default=None); sc = sc_.get(k, 0)
@@ -129,16 +118,12 @@ def choose():
         k, sc = M.best(q, 0.75)
         if not k: k, sc = M.best(q, 0.6)
         cands = L[k][1] if k else []
-    # a weak match (under 0.75) is often another prompt (Frozen read as Friends at 0.66): the model's answers go first
-    # the real answers go lowest tier first (the lists run rarest first, and so do the model's answers)
     cands = (LLMC.get(key(q), []) + cands) if sc < 0.75 else (cands + LLMC.get(key(q), []))
     cands = list(reversed(cands))
-    # against the last other player the bot types nothing and lets the puffer pop
     if len(S.get('alive', set()) - {S['me']}) <= 1: return [], (L[k][0] if k else None), sc
     done = TESTED.setdefault(key(q), set())
     tests = [a for a in TESTS if a.lower() not in done] if S.get('turn_tests', 0) < TURN_TESTS else []
     return [a for a in tests + cands if a.lower() not in S['used'] and a.lower() not in S['tried']], (L[k][0] if k else None), sc
-# room mode (ROOMS=1): joins public rooms from the party page's list instead of Quick Play
 ROOMS = os.environ.get('ROOMS') == '1'; CL = H + '30_io/claims/'; os.makedirs(CL, exist_ok=True); MYCLAIM = [None]
 def claim(code):
     f = CL + code
@@ -150,18 +135,15 @@ def claim(code):
         try: os.remove(MYCLAIM[0])
         except OSError: pass
     MYCLAIM[0] = f; return True
-# each listed room: its code (4 capital letters), players and seats (5/6), whether it plays now, and whether it is open (JOIN, not FULL)
 ROOMLIST = r'''() => { const t = document.body.innerText.split('\n').map(x => x.trim()).filter(x => x); const out = [];
   for (let i = 0; i + 3 < t.length; i++) { if (!/^[A-Z]{4}$/.test(t[i])) continue; const m = /^(\d+)\/(\d+) · (PLAYING|IN THE LOBBY)$/.exec(t[i + 2]); if (!m) continue;
     out.push({code: t[i], n: +m[1], cap: +m[2], playing: m[3] === 'PLAYING', open: /^JOIN/.test(t[i + 3]) && +m[1] < +m[2]}); } return out; }'''
-# every public room, from the room list's API (party.krillion.io/rooms, 50 a page with a cursor; 600 rooms on 2026-11-07, the page shows 50)
 ROOMAPI = '''async () => { const out = []; let cur = null;
   try { for (let i = 0; i < 30; i++) { const r = await fetch('https://party.krillion.io/rooms' + (cur ? '?cursor=' + encodeURIComponent(cur) : ''), {cache: 'no-store'});
       if (!r.ok) break; const d = await r.json();
       for (const x of d.rooms || []) out.push({code: x.code, n: x.players, cap: x.maxPlayers, playing: x.phase !== 'lobby', open: x.players < x.maxPlayers && x.phase !== 'over'});
       cur = d.nextCursor; if (!cur) break; } } catch (e) {}
   return out; }'''
-# clicks the JOIN button of the room card naming the code
 JOINROOM = r'''code => { const c = [...document.querySelectorAll('div, li, a, button')].filter(e => e.getClientRects().length && (e.innerText || '').trim().startsWith(code + '\n') && /JOIN/.test(e.innerText)).sort((a, b) => a.innerText.length - b.innerText.length)[0];
   if (!c) return null; const b = [...c.querySelectorAll('button, a')].find(b => /JOIN/.test(b.innerText)) || c; b.click(); return (b.innerText || '').trim().slice(0, 20); }'''
 INP = '''() => { const i = [...document.querySelectorAll('input, textarea')].find(i => i.getClientRects().length && !i.disabled && !/say something/i.test(i.placeholder || ''));
@@ -169,7 +151,7 @@ INP = '''() => { const i = [...document.querySelectorAll('input, textarea')].fin
 with sync_playwright() as pw:
     ctx, p = launch(pw, os.environ.get('PROFILE', 'profile_party' + N))
     p.on('response', on_resp)
-    if os.environ.get('PROBE'):  # logs every party request and WebSocket message sent, with bodies, to io/probe_<N>.jsonl
+    if os.environ.get('PROBE'):
         PR = open(H + f'30_io/probe_{N}.jsonl', 'a')
         def _pr(kind, url, body): PR.write(json.dumps({'t': time.strftime('%H:%M:%S'), 'kind': kind, 'url': url[:200], 'body': (body or '')[:3000]}) + '\n'); PR.flush()
         p.on('request', lambda r: 'krillion.io' in r.url and ('/api/' in r.url or 'party.' in r.url) and _pr('req ' + r.method, r.url, r.post_data))
@@ -180,7 +162,7 @@ with sync_playwright() as pw:
         p.on('response', _rs)
         p.on('websocket', lambda ws: (_pr('ws', ws.url, ''), ws.on('framesent', lambda f: _pr('sent', ws.url, f if isinstance(f, str) else f.decode('utf-8', 'replace')))))
     p.on('websocket', lambda ws: ws.on('framereceived', lambda f: on_frame(f if isinstance(f, str) else f.decode('utf-8', 'replace'))))
-    if os.environ.get('PROTO') == '1':  # logs the frames the page sends (actions), for the light client
+    if os.environ.get('PROTO') == '1':
         _PF = open(H + '30_io/proto/sent_' + N + '.jsonl', 'a')
         p.on('websocket', lambda ws: ws.on('framesent', lambda f: (_PF.write(json.dumps({'t': time.time(), 'f': f if isinstance(f, str) else repr(f)}) + '\n'), _PF.flush())))
     def quick():
@@ -189,31 +171,29 @@ with sync_playwright() as pw:
         try: p.locator('input[placeholder="what the ring calls you"]').fill(NAME)
         except Exception: pass
         if ROOMS:
-            # room mode: the open public room with the most players (then the most seats) no other bot has claimed (io/claims/<code>, 20 minutes)
             pick = None
             for _ in range(6):
                 rs = p.evaluate(ROOMAPI) or p.evaluate(ROOMLIST)
-                if os.environ.get('PROTO') == '1': rs = [x for x in rs if not x['playing']] or rs  # the frame log plays a game from its start
-                rs = sorted([x for x in rs if x['open'] and x['cap'] >= 3], key=lambda x: (x['cap'] - x['n'] < 2, -x['n'], -x['cap'], x['playing']))  # a room one seat from full often fills before the join
+                if os.environ.get('PROTO') == '1': rs = [x for x in rs if not x['playing']] or rs
+                rs = sorted([x for x in rs if x['open'] and x['cap'] >= 3], key=lambda x: (x['cap'] - x['n'] < 2, -x['n'], -x['cap'], x['playing']))
                 for x in rs:
                     if claim(x['code']): pick = x; break
                 if pick: break
                 p.wait_for_timeout(5000)
             if not pick: log('no open room'); return
             how = p.evaluate(JOINROOM, pick['code'])
-            if not how:  # a room from the API's list beyond the page's 50: join by its code
+            if not how:
                 try: p.locator('input[placeholder*="code" i], input[maxlength="4"]').first.fill(pick['code']); how = 'code ' + str(p.evaluate(CLICK, '^JOIN$'))
                 except Exception as e: how = 'code failed ' + str(e)[:60]
             log('room', pick['code'], f"{pick['n']}/{pick['cap']}", 'playing' if pick['playing'] else 'lobby', '->', how)
         else:
-            # each join takes the bot's room size (1V1, 3S, 4–6, or 8–10) and alternates Rated and Quick Play, since each mode deals its own rounds
             if os.environ.get('SIZE'): log('size', p.evaluate(CLICK, '^' + os.environ['SIZE'] + '$'))
             S['rated'] = not S.get('rated', True)
             log('rated' if S['rated'] else 'quick play', p.evaluate(CLICK, '^(▶ )?RATED' if S['rated'] else '^QUICK PLAY'))
         for _ in range(150):
-            p.wait_for_timeout(1000)  # Playwright delivers response and websocket events only inside its own calls
+            p.wait_for_timeout(1000)
             if tick(p): log('turnstile clicked')
-            if S['me'] or S['removed']: return  # joined, or refused (the main loop tries the next room at once)
+            if S['me'] or S['removed']: return
         p.screenshot(path=H + f'30_io/party_debug{N}.png'); open(H + f'30_io/party_debug{N}.txt', 'w').write(p.evaluate('() => document.body.innerText'))
         log('frames', [f.url[:90] for f in p.frames])
         log('no join;', repr(p.evaluate('() => document.body.innerText')[-400:]))
@@ -223,7 +203,6 @@ with sync_playwright() as pw:
         tick(p)
         if S['removed'] or (not S['me'] and time.time() - lastok > 60): p.wait_for_timeout(3000); quick(); lastok = time.time(); continue
         if S['me']: lastok = time.time()
-        # a room with no new category, answer, or refusal for STALE seconds has ended or emptied: join another
         if S['me'] and time.time() - S['act'] > STALE: log('stale room', S['room'], 'phase', S['phase']); quick(); lastok = time.time(); continue
         if S['phase'] == 'lobby': p.evaluate(CLICK, '^READY$')
         if S['holder'] == S['me'] and S['me'] and S['cat'] and time.time() - S['last'] > 1.2:

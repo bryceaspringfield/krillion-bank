@@ -1,5 +1,3 @@
-# Second exploration of krillion.io's Puffer Party: reads How to play, clicks Quick Play (unrated), and records the page text every 3 s
-# and every websocket frame for 4 minutes, answering nothing, to learn a round's flow and what the game reveals.
 import time, json
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/kio_explore/'

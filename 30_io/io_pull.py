@@ -1,6 +1,3 @@
-# Pulls krillion.io's free answer sheets: today's daily (prompts and reveal), and each pack's games (Unlimited classic, geography,
-# lexicon, movies, sports) from game 1 until the first locked (402) or missing game. Raw answers go to io/raw/<kind>/<game>.json;
-# io/io_bank.jsonl gets one line a prompt: {id, site, kind, game, text, answers: [[tier, answer, score]]}, rebuilt from every raw file.
 import json, os, time, glob, sys
 from curl_cffi import requests
 D = '/home/baspring/projects/independent/krillion/30_io/'
@@ -14,7 +11,6 @@ def get(u):
     return r
 def save(kind, game, obj):
     os.makedirs(D + f'raw/{kind}', exist_ok=True); json.dump(obj, open(D + f'raw/{kind}/{game}.json', 'w'), ensure_ascii=False)
-# today's daily: the reveal is public on its own day only, and archive days are locked
 t = get('/api/today').json(); r = get(f"/api/reveal?date={t['date']}")
 if r.status_code == 200: save('daily', t['date'], {'today': t, 'reveal': r.json()}); print('daily', t['date'], 'day', t['dayNumber'])
 else: print('daily reveal', r.status_code, r.text[:100])
