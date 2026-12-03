@@ -16,6 +16,13 @@ def tick(p):
             try: f.locator('input[type=checkbox], label, body').first.click(timeout=3000); print('clicked turnstile', f.url[:80], flush=True)
             except Exception as e: print('turnstile', str(e)[:100], flush=True)
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''
+CHAL = "() => window.location.href.includes('challenges.cloudflare.com') || [...document.querySelectorAll('iframe')].some(f => (f.src || '').includes('challenges.cloudflare.com'))"
+def chal(p, ms):
+    try: p.wait_for_function(CHAL, timeout=ms)
+    except Exception: pass
+def settle(p, ms):
+    try: p.wait_for_load_state('networkidle', timeout=ms)
+    except Exception: pass
 key = lambda x: re.sub(r'[^a-z0-9]', '', x.lower())
 day = json.load(open(sorted(glob.glob(H + 'raw/daily/*.json'))[-1]))
 BEST = {key(pr['text']): [a['answer'] for a in pr['answers'] if a['tier'] == 'krillion'] + [a['answer'] for a in pr['answers'] if a['tier'] == 'deepcut'][:3] for pr in day['reveal']['prompts']}
@@ -32,8 +39,8 @@ with sync_playwright() as pw:
     p.on('response', onresp)
     p.on('websocket', lambda ws: (w('WS', ws.url), ws.on('framereceived', lambda f: w('WSIN', f)), ws.on('framesent', lambda f: w('WSOUT', f))))
     p.on('console', lambda m: w('CONSOLE', m.type, m.text) if 'krill' in m.text.lower() or m.type == 'error' else None)
-    p.goto('https://krillion.io/', wait_until='domcontentloaded'); time.sleep(5); tick(p)
-    print('begin', p.evaluate(CLICK, 'BEGIN DESCENT')); time.sleep(4); snap(p, '1_daily_start')
+    p.goto('https://krillion.io/', wait_until='domcontentloaded'); chal(p, 5000); tick(p)
+    print('begin', p.evaluate(CLICK, 'BEGIN DESCENT')); settle(p, 4000); snap(p, '1_daily_start')
     done = set()
     for k in range(120):
         t = p.evaluate('() => document.body.innerText')
@@ -41,15 +48,17 @@ with sync_playwright() as pw:
         inp = p.locator('input:visible, textarea:visible').first
         if q and key(q) not in done and inp.count():
             a = BEST[key(q)][0]
-            try: inp.fill(a); inp.press('Enter'); done.add(key(q)); print('daily', q, '->', a, flush=True); time.sleep(3); snap(p, f'2_daily_{len(done)}')
+            try:
+                inp.fill(a); inp.press('Enter'); done.add(key(q)); print('daily', q, '->', a, flush=True)
+                settle(p, 3000); snap(p, f'2_daily_{len(done)}')
             except Exception as e: print('fill', str(e)[:120])
         else:
             for b in ['^NEXT', 'CONTINUE', 'SURFACE', '^DIVE', 'DESCEND']:
                 if p.evaluate(CLICK, b): break
         if len(done) == 7 and k > 5 and not q: break
         time.sleep(1)
-    time.sleep(5); snap(p, '3_daily_end')
-    p.goto('https://krillion.io/party', wait_until='domcontentloaded'); time.sleep(6); tick(p)
+    settle(p, 5000); snap(p, '3_daily_end')
+    p.goto('https://krillion.io/party', wait_until='domcontentloaded'); chal(p, 6000); tick(p)
     try: p.locator('input[placeholder="what the ring calls you"]').fill('Krill42')
     except Exception: pass
     print('quick', p.evaluate(CLICK, '^QUICK PLAY')); 
