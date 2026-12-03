@@ -3,14 +3,14 @@
 #SBATCH -c 1 --mem=32G -t 12:00:00 --constraint=rocky8
 #SBATCH -o /home/baspring/projects/independent/krillion/99_overall/output/logs/refresh_%j.log
 #SBATCH --signal=B:USR1@300
-trap '[ -n "${PARTY:-}" ] && kill -TERM "$PARTY" 2>/dev/null; [ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; [ -n "${PARTY:-}" ] && wait "$PARTY" 2>/dev/null; sbatch -p mit_preemptable --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch; exit 0' USR1
+trap '[ -n "${PARTY:-}" ] && kill -TERM "$PARTY" 2>/dev/null; [ -n "${PASS:-}" ] && pkill -TERM -P "$PASS"; kill "${PASS:-}" 2>/dev/null; [ -n "${PARTY:-}" ] && wait "$PARTY" 2>/dev/null; sbatch --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch; exit 0' USR1
 [ -n "${SLURM_JOB_ID:-}" ] && case "${SLURM_JOB_NAME:-}" in kio_*|krillion_*) n=${SLURM_JOB_NAME#kio_}; n=${n#krillion_io_}; n=${n#krillion_}; SLURM_JOB_NAME=krill_$n; scontrol update JobId=$SLURM_JOB_ID JobName=$SLURM_JOB_NAME;; esac
 cd /home/baspring/projects/independent/krillion/10_quizlet
 end=$(( $(date +%s) + 12*3600 - 1200 )); i=0
 END=$((end - 600)) /home/baspring/.conda/envs/followup/bin/python -u ../30_io/refresh_party.py >> /home/baspring/projects/independent/krillion/99_overall/output/logs/refresh_party.out 2>&1 &
 PARTY=$!
 while [ "$(date +%s)" -lt "$end" ]; do
-  [ $((i % 12)) -eq 0 ] && sbatch -p mit_preemptable --nice=10000 --parsable --job-name=krill_bank_build --cpus-per-task=1 \
+  [ $((i % 12)) -eq 0 ] && sbatch --nice=10000 --parsable --job-name=krill_bank_build --cpus-per-task=1 \
     --mem=$(cat /home/baspring/projects/independent/krillion/.temp/k_publish_need_mb 2>/dev/null || echo 16384)M --requeue --dependency=singleton --time=00:30:00 \
     --constraint=rocky8 -o /home/baspring/projects/independent/krillion/99_overall/output/logs/kbank_build_%j.log \
     --wrap "cd /home/baspring/projects/independent/krillion/10_quizlet && python3 k_browse.py | tail -1" 2>/dev/null | tail -1
@@ -19,4 +19,4 @@ while [ "$(date +%s)" -lt "$end" ]; do
   [ $(( $(date +%s) + 300 )) -lt "$end" ] || break
   sleep 300 & wait $!
 done
-sbatch -p mit_preemptable --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch
+sbatch --nice=10000 --parsable --requeue --dependency=singleton /home/baspring/projects/independent/krillion/10_quizlet/k_refresh.sbatch
