@@ -1,4 +1,7 @@
 import time, json, os
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/kio_explore/'
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''
@@ -8,7 +11,7 @@ def snap(p, name):
     open(D + name + '.txt', 'w').write(p.evaluate('() => document.body.innerText'))
     open(D + name + '.buttons.json', 'w').write(json.dumps(p.evaluate("() => [...document.querySelectorAll('button, a')].filter(b => b.offsetParent).map(b => [b.tagName, b.innerText.trim().slice(0, 80), b.getAttribute('href')])")))
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     p = b.new_page(viewport={'width': 1400, 'height': 1000})
     p.on('request', lambda r: reqs.append([r.method, r.url[:200]]))
     p.on('websocket', lambda w: reqs.append(['WS', w.url[:200]]))

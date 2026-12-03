@@ -1,4 +1,7 @@
 import time, json, os, re
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/30_io/explore2/'; os.makedirs(D, exist_ok=True)
 NET = open(D + 'net.tsv', 'w')
@@ -20,7 +23,7 @@ def chal(p, ms):
     try: p.wait_for_function(CHAL, timeout=ms)
     except Exception: pass
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=False, args=['--disable-blink-features=AutomationControlled'])
+    b = chrome_tuned.launch(pw, headless=False, args=['--disable-blink-features=AutomationControlled'])
     ctx = b.new_context(viewport={'width': 1400, 'height': 1000})
     ctx.route('**/*', lambda rt: rt.continue_() if OK.match(rt.request.url) else rt.abort())
     p = ctx.new_page()

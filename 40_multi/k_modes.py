@@ -1,4 +1,7 @@
 import json, os, re, sys, time, glob
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 sys.path.insert(0, D); from k_match import Matcher, key
@@ -57,7 +60,7 @@ def go(p):
     else: log('open', p.evaluate(CLICK, '^PLAY MULTIPLAYER')); p.wait_for_timeout(4000); log('join', p.evaluate(CLICK, 'JOIN ▸$'))
     S['match'] += 1; S['last'] = time.time()
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     ctx = b.new_context(viewport={'width': 1400, 'height': 1000}); ctx.route(re.compile(r'playdaily\.org/_next/static/.*\.js'), unmask)
     p = ctx.new_page(); p.on('response', on_resp); go(p); lastload = time.time()
     while time.time() < END:

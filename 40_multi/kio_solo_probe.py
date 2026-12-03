@@ -1,8 +1,11 @@
 import time
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     p = b.new_page(); reqs = []; p.on('request', lambda r: reqs.append(r.url) if 'krillion' in r.url or 'challenges.cloudflare' in r.url else None)
     p.goto('https://krillion.io/unlimited/classic', wait_until='domcontentloaded'); time.sleep(5)
     print('begin', p.evaluate(CLICK, 'BEGIN|DIVE|START|PLAY')); time.sleep(10)

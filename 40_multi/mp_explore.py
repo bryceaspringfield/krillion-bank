@@ -1,4 +1,7 @@
 import time, json
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/explore/'
 import os; os.makedirs(D, exist_ok=True)
@@ -8,7 +11,7 @@ def snap(p, name):
     open(D + name + '.txt', 'w').write(p.evaluate('() => document.body.innerText'))
     open(D + name + '.buttons.json', 'w').write(json.dumps(p.evaluate("() => [...document.querySelectorAll('button, a')].filter(b => b.offsetParent).map(b => b.innerText.trim().slice(0, 60))")))
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     p = b.new_page(viewport={'width': 1400, 'height': 1000})
     p.goto('https://playdaily.org/krillion', wait_until='domcontentloaded'); time.sleep(4); snap(p, '0_home')
     print('click', p.evaluate(CLICK, '^PLAY MULTIPLAYER')); time.sleep(5); snap(p, '1_lobby')

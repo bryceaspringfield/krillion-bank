@@ -1,4 +1,7 @@
 import json, os, re, sys, time
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 O = '/home/baspring/projects/independent/krillion/40_multi/explore_modes/'
 LOG = open(O + 'net.jsonl', 'w')
@@ -6,7 +9,7 @@ def rec(kind, url, body): LOG.write(json.dumps({'t': time.strftime('%H:%M:%S'), 
 BTN = '''() => [...document.querySelectorAll('button, a, [role=button]')].filter(b => b.getClientRects().length).map(b => b.innerText.trim().replace(/\\s+/g, ' ').slice(0, 60)).filter(Boolean)'''
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a, [role=button]')].find(b => b.getClientRects().length && !b.disabled && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     def run(name, steps):
         ctx = b.new_context(viewport={'width': 1400, 'height': 1000}); p = ctx.new_page()
         p.on('request', lambda r: '/api/krillion' in r.url and rec('req', r.url, r.post_data))

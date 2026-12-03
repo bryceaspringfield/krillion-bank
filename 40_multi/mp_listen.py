@@ -1,4 +1,7 @@
 import time, json, re, os, sys
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 OUT = '/home/baspring/projects/independent/krillion/40_multi/answers.jsonl'
 HOURS = float(os.environ.get('HOURS', '11.5'))
@@ -48,7 +51,7 @@ def parse(t):
     return ('other',)
 
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     ctx = b.new_context(viewport={'width': 1400, 'height': 1000})
     UNMASK = re.compile(r'if\(!(\w+)\)return"";let\{text:\w+,hate:\w+\}=\w+\(\1\);if\(\w+\)return \1\.replace\(/\\S/gu,"\*"\);try\{return \w+\(\)\.clean\(\w+\)\}catch\{return \w+\}')
     def unmask(rt):

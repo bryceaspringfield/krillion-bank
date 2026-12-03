@@ -1,4 +1,7 @@
 import time, json
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/40_multi/kio_explore/'
 CLICK = '''re => { const b = [...document.querySelectorAll('button, a')].find(b => b.offsetParent && new RegExp(re, 'i').test(b.innerText.trim())); if (b) b.click(); return b ? b.innerText.trim().slice(0, 60) : null; }'''
@@ -8,7 +11,7 @@ def ws(w):
     w.on('framereceived', lambda f: frames.append(['in', (f if isinstance(f, str) else str(f))[:3000], time.time()]))
     w.on('framesent', lambda f: frames.append(['out', (f if isinstance(f, str) else str(f))[:1000], time.time()]))
 with sync_playwright() as pw:
-    b = pw.chromium.launch(executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=True)
+    b = chrome_tuned.launch(pw, headless=True)
     p = b.new_page(viewport={'width': 1400, 'height': 1000}); p.on('websocket', ws)
     p.goto('https://krillion.io/party', wait_until='domcontentloaded'); time.sleep(5)
     p.evaluate(CLICK, '^HOW TO PLAY$'); time.sleep(2); open(D + '4_howto.txt', 'w').write(p.evaluate('() => document.body.innerText'))

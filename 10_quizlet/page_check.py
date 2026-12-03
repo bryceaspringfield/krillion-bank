@@ -1,8 +1,11 @@
 import sys, time
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 D = '/home/baspring/projects/independent/krillion/10_quizlet/'
 with sync_playwright() as pw:
-    b = pw.chromium.launch()
+    b = chrome_tuned.launch(pw)
     for f in ['krillion_picker.html', 'krillion_bank.html']:
         pg = b.new_page(); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))

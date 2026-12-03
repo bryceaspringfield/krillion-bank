@@ -1,4 +1,7 @@
 import json, os, re, glob, sys, time
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 H = '/home/baspring/projects/independent/krillion/'
 sys.path.insert(0, H + '10_quizlet/'); from k_match import Matcher, key
 OK = re.compile(r'^(https://(krillion\.io|party\.krillion\.io|challenges\.cloudflare\.com)|data:|blob:)')
@@ -9,7 +12,7 @@ def launch(pw, profile):
     for f in glob.glob(base + profile + '/Singleton*'):
         try: os.remove(f)
         except OSError: pass
-    ctx = pw.chromium.launch_persistent_context(base + profile, executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=False,
+    ctx = chrome_tuned.persistent(pw, base + profile, headless=False,
                                                 viewport={'width': 1400, 'height': 1000}, args=['--disable-blink-features=AutomationControlled'])
     ctx.route('**/*', lambda rt: rt.continue_() if OK.match(rt.request.url) else rt.abort())
     return ctx, (ctx.pages[0] if ctx.pages else ctx.new_page())

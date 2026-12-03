@@ -1,4 +1,7 @@
 import time, json, os, re, glob
+import sys
+sys.path.insert(0, '/home/baspring/.claude/skills/efficiency')
+import chrome_tuned
 from playwright.sync_api import sync_playwright
 H = '/home/baspring/projects/independent/krillion/30_io/'; D = H + 'explore3/'; os.makedirs(D, exist_ok=True)
 NET = open(D + 'net.tsv', 'w')
@@ -27,7 +30,7 @@ key = lambda x: re.sub(r'[^a-z0-9]', '', x.lower())
 day = json.load(open(sorted(glob.glob(H + 'raw/daily/*.json'))[-1]))
 BEST = {key(pr['text']): [a['answer'] for a in pr['answers'] if a['tier'] == 'krillion'] + [a['answer'] for a in pr['answers'] if a['tier'] == 'deepcut'][:3] for pr in day['reveal']['prompts']}
 with sync_playwright() as pw:
-    ctx = pw.chromium.launch_persistent_context(H + 'profile', executable_path='/home/baspring/opt/chrome/opt/google/chrome/chrome', headless=False,
+    ctx = chrome_tuned.persistent(pw, H + 'profile', headless=False,
                                                 viewport={'width': 1400, 'height': 1000}, args=['--disable-blink-features=AutomationControlled'])
     ctx.route('**/*', lambda rt: rt.continue_() if OK.match(rt.request.url) else rt.abort())
     p = ctx.pages[0] if ctx.pages else ctx.new_page()
