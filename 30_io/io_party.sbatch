@@ -9,8 +9,7 @@ end=$(( $(date +%s) + 3*3600 - 300 )); fails=0
 while [ $(( end - $(date +%s) )) -gt 600 ] && [ $fails -lt 20 ]; do
   t0=$(date +%s)
   HOURS=$(awk -v s=$(( end - $(date +%s) )) 'BEGIN{printf "%.3f", s/3600}') xvfb-run -a -s "-screen 0 1920x1080x24" /home/baspring/.conda/envs/browser/bin/python -u io_party.py ${N:-1}
-  [ $(( $(date +%s) - t0 )) -lt 120 ] && fails=$((fails + 1))
-  sleep 30
+  if [ $(( $(date +%s) - t0 )) -lt 120 ]; then fails=$((fails + 1)); python3 /home/baspring/.claude/skills/efficiency/backoff.py wait krill_party; else python3 /home/baspring/.claude/skills/efficiency/backoff.py ok krill_party; fi
 done
 [ $fails -ge 20 ] && exit 1
 bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable -t 03:00:00 --export=ALL,N=${N:-1},SIZE=${SIZE:-},PROFILE=${PROFILE:-profile_party${N:-1}} -J krill_party${N:-1} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/io_party.sbatch
