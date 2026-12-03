@@ -1,6 +1,7 @@
 import json, os, time, sys, threading, re, difflib
 from playwright.sync_api import sync_playwright
 from io_common import H, CLICK, launch, tick, key, answer_lists
+sys.path.insert(0, os.path.expanduser('~/.claude/skills/efficiency')); import backoff
 N = sys.argv[1] if len(sys.argv) > 1 else '1'
 _NOUNS = json.load(open('/home/baspring/projects/independent/krillion/30_io/bot_names.json'))['nouns']; _i = int(N) - 1 if int(N) < 100 else (4 + int(N) - 101 if int(N) < 200 else 100 + int(N) - 201)
 NAME = os.environ.get('PNAME') or _NOUNS[_i % len(_NOUNS)]
@@ -166,8 +167,8 @@ with sync_playwright() as pw:
         _PF = open(H + '30_io/proto/sent_' + N + '.jsonl', 'a')
         p.on('websocket', lambda ws: ws.on('framesent', lambda f: (_PF.write(json.dumps({'t': time.time(), 'f': f if isinstance(f, str) else repr(f)}) + '\n'), _PF.flush())))
     def quick():
-        S.update(me=None, room=None, removed=False, holder=None, cat=None, act=time.time())
-        p.goto('https://krillion.io/party', wait_until='domcontentloaded'); time.sleep(5)
+        S.update(me=None, room=None, removed=False, holder=None, cat=None, act=time.time(), okd=False)
+        p.goto('https://krillion.io/party', wait_until='domcontentloaded')
         try: p.locator('input[placeholder="what the ring calls you"]').fill(NAME)
         except Exception: pass
         if ROOMS:
@@ -201,8 +202,10 @@ with sync_playwright() as pw:
     while time.time() < END:
         if time.time() - lastload > 900: L, M = answer_lists(); lastload = time.time()
         tick(p)
-        if S['removed'] or (not S['me'] and time.time() - lastok > 60): p.wait_for_timeout(3000); quick(); lastok = time.time(); continue
-        if S['me']: lastok = time.time()
+        if S['removed'] or (not S['me'] and time.time() - lastok > 60): backoff.wait('krill_party_rejoin'); quick(); lastok = time.time(); continue
+        if S['me']:
+            lastok = time.time()
+            if not S.get('okd'): backoff.ok('krill_party_rejoin'); S['okd'] = True
         if S['me'] and time.time() - S['act'] > STALE: log('stale room', S['room'], 'phase', S['phase']); quick(); lastok = time.time(); continue
         if S['phase'] == 'lobby': p.evaluate(CLICK, '^READY$')
         if S['holder'] == S['me'] and S['me'] and S['cat'] and time.time() - S['last'] > 1.2:
