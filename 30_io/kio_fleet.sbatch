@@ -12,8 +12,8 @@ export TS_SETSID=1
 case "$EGRESS" in
   direct) PROXY= ;;
   wg:*) printf 'WGConfig = %s\n\n[Socks5]\nBindAddress = 127.0.0.1:%s\n' "${EGRESS#wg:}" $P > $W/wg.conf
-        setsid $HOME/opt/warp/wireproxy -c $W/wg.conf > $W/wg.log 2>&1 & sleep 4; PROXY=socks5h://127.0.0.1:$P ;;
-  tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; setsid ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & sleep 2; PROXY=socks5h://127.0.0.1:$Q ;;
+        setsid $HOME/opt/warp/wireproxy -c $W/wg.conf > $W/wg.log 2>&1 & for i in 1 2 3 4; do ss -ltn 2>/dev/null | grep -q "127.0.0.1:$P " && break; sleep 1; done; PROXY=socks5h://127.0.0.1:$P ;;
+  tsnc:*) source $TSD/ts_up.sh; Q=$((43000 + RANDOM % 900)); a=${EGRESS#tsnc:}; setsid ncat -lk 127.0.0.1 $Q -c "$TS nc ${a%:*} ${a##*:}" & for i in 1 2; do ss -ltn 2>/dev/null | grep -q "127.0.0.1:$Q " && break; sleep 1; done; PROXY=socks5h://127.0.0.1:$Q ;;
   exit:*) source $TSD/ts_up.sh; PROXY=socks5h://$TS_SOCKS
           for i in $(seq 12); do $TS set --exit-node=${EGRESS#exit:} 2>/dev/null; sleep 5; A=$(curl -s --max-time 15 --proxy $PROXY https://checkip.amazonaws.com)
             [ -n "$A" ] && [[ "$A" != 18.13.54.* ]] && { [ -z "${REQUIRE:-}" ] || [[ "$A" == $REQUIRE* ]]; } && break; done ;;
@@ -34,7 +34,7 @@ STOP=$(awk -v h=$HOURS 'BEGIN {print int(h * 3600) + 180}'); JEND=$(date -d "$(s
 LEFT=$((JEND - $(date +%s))); [ $LEFT -gt 3600 ] && M=420 || M=90; [ $((LEFT - M)) -gt 60 ] && [ $((LEFT - M)) -lt $STOP ] && STOP=$((LEFT - M))
 timeout -k 100 $STOP /home/baspring/.conda/envs/followup/bin/python -u kio_light.py ${K:-24} ${FIRST:-1001} &
 BOTPID=$!; trap 'kill -TERM $BOTPID 2>/dev/null' TERM
-case "$EGRESS" in gw:*) ( while sleep 60; do N=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/* 2>/dev/null)
+case "$EGRESS" in gw:*) ( while sleep 10; do N=$(awk -F'\t' -v n="${EGRESS#gw:}" '$1 == n && $6 == 1 {print $2; exit}' $HOME/.cache/wb_broker/egresses.d/* 2>/dev/null)
   [ -n "$N" ] && [ "$N" != "$PROXY" ] && { echo "$(date +%T) gateway egress ${EGRESS#gw:} moved; restarting"; kill -TERM $BOTPID 2>/dev/null; break; }; done ) & ;; esac
 wait $BOTPID; wait $BOTPID 2>/dev/null
 kill $(jobs -p) 2>/dev/null; [ -n "${TS_PID:-}" ] && { $TS logout >/dev/null 2>&1; kill $TS_PID; }
@@ -45,6 +45,6 @@ if [ "$EGRESS" = direct ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]
 fi
 if [ -n "${PIN:-}" ] && [[ "${REQUIRE:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then NEW=$(python3 $HOME/.claude/skills/efficiency/egress.py ippin $REQUIRE --wall 03:00:00 2>/dev/null); [ -n "$NEW" ] && PIN=$NEW; export PIN; fi
 if [ -n "${PIN:-}" ]; then SUB="sbatch --parsable $PIN${REQUIRE:+ --comment=$REQUIRE}"; else SUB="bash /home/baspring/.claude/skills/efficiency/autosub.sh --parsable --requeue"; fi
-for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=3G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && break; sleep 60; done
+for try in $(seq 20); do $SUB -t 03:00:00 -c 1 --mem=3G --export=ALL,EGRESS=$EGRESS,REQUIRE=${REQUIRE:-},K=${K:-24},FIRST=${FIRST:-1001} -J krill_fleet_${FIRST:-1001} --dependency=singleton /home/baspring/projects/independent/krillion/30_io/kio_fleet.sbatch && { python3 /home/baspring/.claude/skills/efficiency/backoff.py ok krill_fleet_sub; break; }; python3 /home/baspring/.claude/skills/efficiency/backoff.py wait krill_fleet_sub; done
 }
 exit
