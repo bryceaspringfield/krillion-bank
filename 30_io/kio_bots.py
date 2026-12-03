@@ -4,6 +4,7 @@ from curl_cffi import CurlHttpVersion
 H = '/home/baspring/projects/independent/krillion/'
 sys.path.insert(0, H + '30_io'); sys.path.insert(0, H + '10_quizlet/')
 from io_common import answer_lists, key, others_misses
+sys.path.insert(0, os.path.expanduser('~/.claude/skills/efficiency')); import backoff
 K, FIRST = int(sys.argv[1]), int(sys.argv[2]); HOURS = float(os.environ.get('HOURS', '2.8'))
 END = float(os.environ.get('KIO_END') or time.time() + HOURS * 3600)
 PHI = float(os.environ.get('PHI', '0.924')); PROXY = os.environ.get('PROXY')
@@ -243,8 +244,10 @@ class Bot:
                         self.code, self.pk, self.jname = ho['code'], (ho['code'], ho['pk']), ho.get('jname') or pick_name(self.name)
                         claim(self.code, self.who); touch(self.code); tok = None
                         for i in range(3):
-                            try: tok = await asyncio.wait_for(self.token(), 20); break
-                            except Exception: await asyncio.sleep(3)
+                            try:
+                                tok = await asyncio.wait_for(self.token(), 20); backoff.ok('krill_party_token'); break
+                            except Exception:
+                                p_ = backoff.fail('krill_party_token'); await asyncio.sleep(p_)
                         if not tok: raise RuntimeError('no guest token')
                         log(self.name, self.code, 'seat taken back after the code update')
                         await self.play({'playerId': ho['pid'], 'playerKey': ho['pk']}, tok)
@@ -257,37 +260,39 @@ class Bot:
                     try: await self.room_once()
                     except Exception as e:
                         log(self.name, 'room error', str(e)[:100]); NETERR.append(time.time()) if 'proxy' in str(e).lower() or 'SOCKS' in str(e) else None
-                        await asyncio.sleep(10)
+                        p_ = backoff.fail('krill_party_room'); await asyncio.sleep(p_)
             if time.time() - t_guest >= 11.5 * 3600 or getattr(self, 'newguest', False):
                 self.newguest = False
                 try: os.remove(gf)
                 except OSError: pass
     async def rated_once(self):
         await join_slot(); tok = await self.token()
-        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        if not tok: log(self.name, 'no token'); p_ = backoff.fail('krill_party_token'); await asyncio.sleep(p_); return
         self.jname = pick_name(self.name); size = random.choice(['party', 'crowd'])
         r = await self.s.post('https://party.krillion.io/quick-play', json={'name': self.jname, 'character': 'krill', 'size': size, 'rated': True, 'seen': [], 'guestToken': tok}, headers=HDR, timeout=90)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
+        if d.get('playerKey'): backoff.ok('krill_party_quickplay')
         if not d.get('playerKey') or not d.get('code'):
             err = d.get('error') or r.status_code; log(self.name, 'rated queue refused', err, 'as', self.jname)
             if 'already in a lobby' in str(err).lower(): self.newguest = True
             if 'different name' in str(err).lower(): self.jname += str(random.randint(0, 9))
-            await asyncio.sleep(10); return
+            p_ = backoff.fail('krill_party_quickplay'); await asyncio.sleep(p_); return
         self.code = d['code']; claim(self.code, self.who); log(self.name, 'rated', size, 'seat', self.code)
         await self.play(d, tok)
     async def quick_once(self):
         await join_slot(); tok = await self.token()
-        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        if not tok: log(self.name, 'no token'); p_ = backoff.fail('krill_party_token'); await asyncio.sleep(p_); return
         self.jname = pick_name(self.name); size = random.choice(QUICK_SIZES)
         r = await self.s.post('https://party.krillion.io/quick-play', json={'name': self.jname, 'character': 'krill', 'size': size, 'rated': False, 'seen': [], 'guestToken': tok}, headers=HDR, timeout=90)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
+        if d.get('playerKey'): backoff.ok('krill_party_quickplay')
         if not d.get('playerKey') or not d.get('code'):
             err = d.get('error') or r.status_code; log(self.name, 'quick play refused', err, 'as', self.jname)
             if 'already in a lobby' in str(err).lower(): self.newguest = True
             if 'different name' in str(err).lower(): self.jname += str(random.randint(0, 9))
-            await asyncio.sleep(10); return
+            p_ = backoff.fail('krill_party_quickplay'); await asyncio.sleep(p_); return
         self.code = d['code']; ok = claim(self.code, self.who); touch(self.code)
         log(self.name, 'quick play', size, 'seat', self.code, '' if ok else '(another bot holds the claim)')
         await self.play(d, tok)
@@ -325,7 +330,7 @@ class Bot:
                 GATE['last'] = last0; log(self.name, self.code, 'claim held by', o, '; another room'); self.code = None; self.pk = None; return
         touch(self.code)
         tok = await self.token()
-        if not tok: log(self.name, 'no token'); await asyncio.sleep(30); return
+        if not tok: log(self.name, 'no token'); p_ = backoff.fail('krill_party_token'); await asyncio.sleep(p_); return
         if getattr(self, 'rename', False): self.rename = False
         elif not (getattr(self, 'pk', None) and self.pk[0] == self.code and getattr(self, 'jname', None)): self.jname = pick_name(self.name)
         body = {'name': self.jname, 'character': 'krill', 'seen': [], 'guestToken': tok}
@@ -333,7 +338,7 @@ class Bot:
         r = await self.s.post(f'https://party.krillion.io/rooms/{self.code}/join', json=body, headers=HDR, timeout=20)
         d = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
         join_result(bool(d.get('playerKey')), 'too many' in str(d.get('error', '')).lower())
-        if d.get('playerKey'): JOINOK['t'] = time.time()
+        if d.get('playerKey'): JOINOK['t'] = time.time(); backoff.ok('krill_party_join')
         if not d.get('playerKey'):
             err = d.get('error') or r.status_code
             if 'no room has that code' in str(err).lower(): mark_full(self.code, 600)
@@ -347,11 +352,11 @@ class Bot:
                 x_ = next((x for x in RL.get('rooms') or [] if x['code'] == self.code), None)
                 if x_: FULLPH[self.code] = x_.get('phase')
                 mark_full(self.code, 30); unclaim(self.code, self.who); log(self.name, self.code, 'join refused', err, 'as', self.jname)
-                GATE['last'] = last0; self.code = None; await asyncio.sleep(1); return
+                GATE['last'] = last0; self.code = None; p_ = backoff.fail('krill_party_join'); await asyncio.sleep(p_); return
             if 'already in a lobby' in str(err).lower(): self.newguest = True
             log(self.name, self.code, 'join refused', err, 'as', self.jname)
             unclaim(self.code, self.who)
-            self.code = None; await asyncio.sleep(5); return
+            self.code = None; p_ = backoff.fail('krill_party_join'); await asyncio.sleep(p_); return
         await self.play(d, tok)
     async def play(self, d, tok):
         me, pk = d['playerId'], d['playerKey']; self.pk = (self.code, pk); log(self.name, 'joined', self.code, 'as', self.jname)
@@ -359,11 +364,13 @@ class Bot:
         url = f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}'
         ws = None
         for _try in range(2):
-            try: ws = await self.s.ws_connect(url, headers=HDR); break
-            except Exception as e: err = e; await asyncio.sleep(3)
+            try:
+                ws = await self.s.ws_connect(url, headers=HDR); backoff.ok('krill_party_ws'); break
+            except Exception as e:
+                err = e; p_ = backoff.fail('krill_party_ws'); await asyncio.sleep(p_)
         if ws is None:
             log(self.name, code0, 'room socket failed; seat left', str(err)[:80]); await leave_seat(self.s, code0, pk)
-            unclaim(code0, self.who); self.code = None; self.pk = None; await asyncio.sleep(10); return
+            unclaim(code0, self.who); self.code = None; self.pk = None; p_ = backoff.fail('krill_party_ws'); await asyncio.sleep(p_); return
         self.seat = {'code': self.code, 'name': self.jname, 'since': int(time.time()), 'pid': me, 'pk': pk}
         st = {'cat': None, 'holder': None, 'alive': set(), 'all': set(), 'used': set(), 'tried': set(), 'tt': 0, 'last': 0, 'phase': None, 'game': None, 'seen': set(), 'act': time.time()}
         self.st, self.me = st, me
@@ -389,13 +396,15 @@ class Bot:
                 except asyncio.TimeoutError: msg = ''
                 if msg is None and not st.get('leaving') and not st.get('gone'):
                     for i in range(4):
-                        await asyncio.sleep(1 + 2 * i)
+                        await asyncio.sleep(1.0 if i == 0 else backoff.pause('krill_party_ws_re'))
                         try:
                             tok = await asyncio.wait_for(self.token(), 10) or tok
                             ws = await self.s.ws_connect(f'wss://party.krillion.io/rooms/{self.code}/ws?key={pk}&token={tok}', headers=HDR)
                             rt.cancel(); rt = asyncio.create_task(reader()); st['ver'] = None; msg = ''
+                            backoff.ok('krill_party_ws_re')
                             log(self.name, self.code, 'socket closed; reconnected', 'after', i + 1, 'tries'); break
-                        except Exception as e: err = e
+                        except Exception as e:
+                            err = e; backoff.fail('krill_party_ws_re')
                 if msg is None: log(self.name, self.code, 'socket closed'); break
                 if st.get('dup'):
                     log(self.name, self.code, 'room held by', st['dup'], '; leaving'); self.code = None; self.pk = None; self.newguest = True; break
@@ -494,6 +503,7 @@ class Bot:
             except Exception: pass
             if leaving:
                 ok = await leave_seat(self.s, code0, pk, await self.token()); log(self.name, code0, 'left the seat' if ok is True else 'leave refused: ' + str(ok))
+            backoff.ok('krill_party_room')
     def frame(self, m, st, me):
         p = m.get('room') if m.get('t') == 'snap' else (m.get('patch') or {})
         if m.get('t') == 'snap' and isinstance(p, dict): st['ver'] = p.get('version'); st['sync_t'] = 0
@@ -796,7 +806,7 @@ async def lag_watch():
         if d > 3: log('event loop stalled', round(d, 1), 's')
 async def net_watch():
     while True:
-        await asyncio.sleep(30)
+        await asyncio.sleep(10)
         recent = [t for t in NETERR if time.time() - t < 180]
         if len(recent) >= 15 and time.time() - JOINOK['t'] > 180 and not DRAIN['on']:
             log('proxy failing:', len(recent), 'errors in 3 minutes and no join; the process ends for a fresh proxy')
@@ -804,7 +814,7 @@ async def net_watch():
 async def code_watch():
     t0 = {f: os.path.getmtime(f) for f in SRC}
     while True:
-        await asyncio.sleep(20)
+        await asyncio.sleep(10)
         if os.environ.get('KIO_DEBUG'): log('code watch', [(f, os.path.getmtime(f) - t0[f]) for f in SRC])
         try: new = [f for f in SRC if os.path.getmtime(f) > t0[f] and time.time() - os.path.getmtime(f) > 60]
         except OSError: continue
