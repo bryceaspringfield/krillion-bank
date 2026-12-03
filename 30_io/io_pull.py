@@ -1,12 +1,14 @@
 import json, os, time, glob, sys
 from curl_cffi import requests
+sys.path.insert(0, os.path.expanduser('~/.claude/skills/efficiency')); import backoff
 D = '/home/baspring/projects/independent/krillion/30_io/'
 S = requests.Session(impersonate='chrome'); S.headers.update({'referer': 'https://krillion.io/'})
 TIER = {'krillion': 5, 'deepcut': 4, 'rare': 3, 'schooler': 2, 'tooclever': 1, 'plankton': 0}
 def get(u):
     for k in range(4):
         r = S.get('https://krillion.io' + u, timeout=30)
-        if r.status_code == 429: time.sleep(10 * (k + 1)); continue
+        if r.status_code == 429: backoff.wait('krillion.io'); continue
+        if r.status_code < 400: backoff.ok('krillion.io')
         return r
     return r
 def save(kind, game, obj):
@@ -19,9 +21,10 @@ for kind, base in [('unlimited', '/api/unlimited'), ('geography', '/api/packs/ge
     n = 0
     for g in range(1, 400):
         if os.path.exists(D + f'raw/{kind}/{g}.json'): n += 1; continue
+        backoff.paced('krillion.io_pull', start=1.0)
         r = get(f'{base}/{g}/reveal')
-        if r.status_code != 200: print(kind, 'stops at game', g, r.status_code, r.text[:60]); break
-        save(kind, g, r.json()); n += 1; time.sleep(1)
+        if r.status_code != 200: backoff.result('krillion.io_pull', False, r.status_code in (429, 503)); print(kind, 'stops at game', g, r.status_code, r.text[:60]); break
+        save(kind, g, r.json()); n += 1; backoff.result('krillion.io_pull', True)
     print(kind, n, 'games held')
 out = open(D + 'io_bank.jsonl.t', 'w'); np = na = 0
 for f in sorted(glob.glob(D + 'raw/*/*.json')):
