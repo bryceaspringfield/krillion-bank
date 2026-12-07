@@ -12,12 +12,16 @@ This repository builds a searchable bank of Krillion prompts and answers arrange
 
 ## Run
 
-With the saved input files available, run `python3 10_quizlet/k_browse.py` from the project root and open `10_quizlet/krillion_bank.html`. Set `IO_ONLY=0` to include saved playdaily.org records. The page groups reworded prompts, sorts prompts by deal count, and lets readers download selected answers as a tab-separated flashcard file. The Quizlet publishing script `k_replace.sh` is retired.
+The bank builder uses the configured checkout at `/home/baspring/projects/independent/krillion`. Supply `10_quizlet/krillion_data.json`, `10_quizlet/names_test.json`, and the saved answer files. Run `python3 10_quizlet/k_browse.py` from the project root and open `10_quizlet/krillion_bank.html`. Set `IO_ONLY=0` to include saved playdaily.org records.
 
-The recurring Slurm job is `10_quizlet/k_refresh.sbatch`. The script uses the configured checkout at `/home/baspring/projects/independent/krillion`, runs the daily-dive collection and answer validation, starts `refresh_party.py` for Puffer Party records, and calls `k_publish.sh` to publish `10_quizlet/site/index.html`. The `30_io/STOPPED` marker gates standalone collector jobs, and the playdaily.org collectors are historical. [Public question bank](https://bryceaspringfield.github.io/krillion-bank/)
+The page groups reworded prompts, sorts prompts by deal count, and lets readers download selected answers as a tab-separated flashcard file. The Quizlet publishing script `k_replace.sh` is retired.
+
+The recurring Slurm job, `10_quizlet/k_refresh.sbatch`, runs the daily-dive collection and answer validation and starts `refresh_party.py` for Puffer Party records. The `30_io/STOPPED` marker gates standalone collector jobs. The playdaily.org collection scripts are historical.
+
+`10_quizlet/k_publish.sh` builds `10_quizlet/site/index.html` with the personal answer fields cleared and publishes the page from the configured site checkout. [Public question bank](https://bryceaspringfield.github.io/krillion-bank/).
 
 ## Data sources
 
-- The default bank uses krillion.io's answer sheets for the daily dive, Unlimited, and packs, plus Puffer Party reveals. [krillion.io](https://krillion.io/) · [Puffer Party](https://krillion.io/party)
-- Earlier files use playdaily.org's Krillion and Krillocity prompts, revealed answers, and scored test answers. [Krillion](https://playdaily.org/krillion) · [Krillocity](https://playdaily.org/krillocity)
-- Saved answers also include locally supplied answers and first names from the list named in the earlier README. [Forebears forenames](https://forebears.io/earth/forenames)
+- The default bank uses krillion.io's answer sheets for the daily dive, Unlimited, and packs, plus Puffer Party reveals. [krillion.io](https://krillion.io/), [Puffer Party](https://krillion.io/party).
+- Earlier files use playdaily.org's Krillion and Krillocity prompts, revealed answers, and scored test answers. [Krillion](https://playdaily.org/krillion), [Krillocity](https://playdaily.org/krillocity).
+- Earlier files also include locally supplied answers and a forename list in `10_quizlet/names_test.json`. [Forebears forenames](https://forebears.io/earth/forenames).
