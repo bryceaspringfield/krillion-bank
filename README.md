@@ -36,3 +36,9 @@ Open `krillion_bank.html` in a browser.
 
 - The default bank uses krillion.io answer sheets for the daily dive, Unlimited, and packs, plus Puffer Party reveals.
 - Set `IO_ONLY=0` to include earlier playdaily.org Krillion and Krillocity records when building locally.
+
+## License
+
+- [PolyForm Noncommercial 1.0.0](LICENSE.md): people, nonprofits, schools, public research, and government bodies may use, copy, change, and share it; commercial use is not allowed.
+- Credit is appreciated but not required.
+- The license covers this repository's code. Data gathered from other sites stays with its sources.
