@@ -16,9 +16,9 @@ A searchable bank of Krillion prompts and answers organized by the game's scorin
 
 | Folder | Contents |
 | --- | --- |
-| `30_quizlet/` | Question bank, deck, and site builders |
 | `10_io/` | krillion.io answer-sheet collection and Puffer Party records |
-| `20_playdaily/`, `20_playdaily/` | Earlier playdaily.org Endless and multiplayer collection |
+| `20_playdaily/` | Earlier playdaily.org Endless and multiplayer collection |
+| `30_quizlet/` | Question bank, deck, and site builders |
 | `99_overall/` | Prompt coverage checks |
 | `gh-pages` branch | Published site |
 
