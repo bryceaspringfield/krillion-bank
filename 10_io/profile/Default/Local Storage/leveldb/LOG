@@ -1,0 +1,6 @@
+2026/11/06-17:06:40.263 c52dd Reusing MANIFEST /orcd/home/002/baspring/projects/independent/krillion/io/profile/Default/Local Storage/leveldb/MANIFEST-000001
+2026/11/06-17:06:40.269 c52dd Recovering log #4
+2026/11/06-17:06:40.273 c52dd Reusing old log /orcd/home/002/baspring/projects/independent/krillion/io/profile/Default/Local Storage/leveldb/000004.log 
+2026/11/06-17:44:42.744 c52eb Level-0 table #8: started
+2026/11/06-17:44:42.746 c52eb Level-0 table #8: 11797 bytes OK
+2026/11/06-17:44:42.756 c52eb Delete type=0 #4

@@ -6,9 +6,9 @@ stays stopped until Bryce says otherwise.
 
 ## What runs
 
-- `10_quizlet/k_refresh.sbatch` (job name `krill_refresh`; it and the bank build and publish jobs it queues run on mit_preemptable alone at nice 10000, since Krillion is the lowest priority of all projects, 2026-11-18), hourly for 12 hours, then it queues its own successor
-  (`--dependency=singleton --requeue`, absolute path). Each hour it runs `30_io/io_pull.py` (the day's answer sheet into
-  `30_io/raw/daily/<date>.json`), `30_io/io_daily.py` (plays the day's dive once; `30_io/daily_played.tsv` records each day),
+- `30_quizlet/k_refresh.sbatch` (job name `krill_refresh`; it and the bank build and publish jobs it queues run on mit_preemptable alone at nice 10000, since Krillion is the lowest priority of all projects, 2026-11-18), hourly for 12 hours, then it queues its own successor
+  (`--dependency=singleton --requeue`, absolute path). Each hour it runs `10_io/io_pull.py` (the day's answer sheet into
+  `10_io/raw/daily/<date>.json`), `10_io/io_daily.py` (plays the day's dive once; `10_io/daily_played.tsv` records each day),
   `k_validate.py`, `k_browse.py`, and `k_publish.sh` (the public bank, https://bryceaspringfield.github.io/krillion-bank/).
 - Played on every day from 2026-11-13 to 2026-11-18. The chain died on 2026-11-10 at a TIMEOUT, so Nov 11 and 12 have no answer
   sheet; the fix (absolute successor path, `--requeue`) went in on 2026-11-13 (commit 67ff0a1).
@@ -25,7 +25,7 @@ stays stopped until Bryce says otherwise.
 
 ## What is stopped
 
-- `30_io/STOPPED` exists: every `30_io/*.sbatch` script (pools, scaler, fleet, minters, live writer, party bots, warp register)
+- `10_io/STOPPED` exists: every `10_io/*.sbatch` script (pools, scaler, fleet, minters, live writer, party bots, warp register)
   exits at start while it does. Delete the file to restart them, and only on Bryce's word.
 - Puffer Party bots, the multiplayer fleet, the minters, and live.html's writer have not run since 2026-11-13.
 
@@ -37,6 +37,6 @@ stays stopped until Bryce says otherwise.
 
 ## If we return
 
-- Check `squeue -u $USER | grep krill_refresh` and the last line of `30_io/daily_played.tsv`; a gap means the chain stopped.
+- Check `squeue -u $USER | grep krill_refresh` and the last line of `10_io/daily_played.tsv`; a gap means the chain stopped.
 - The earlier goals (bots in 50% to 80% of rooms, the wrong-answer rates, live.html's header) are in the git log of 2026-11-12
-  and 2026-11-13; restarting them means removing `30_io/STOPPED`.
+  and 2026-11-13; restarting them means removing `10_io/STOPPED`.

@@ -1,3 +1,0 @@
-# gateway egress names the scaler skips, one a line, with the reason
-mint_mit
-nat_node1295  # 2026-11-09 14:42: its proxy (10.1.12.95) refused every connection of job 28489369 (4,830 room errors, 0 joins)

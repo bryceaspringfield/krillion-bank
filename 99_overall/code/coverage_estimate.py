@@ -1,7 +1,7 @@
 import glob, json, re, collections, sys, datetime as dt
 def k(t): return re.sub(r'[^a-z0-9]', '', (t or '').lower())
 pc = collections.Counter(); ac = collections.Counter(); first_p = {}; first_a = {}; shows = []; passes = []
-for f in glob.glob('/home/baspring/projects/independent/krillion/30_io/party_answers_L*.jsonl'):
+for f in glob.glob('/home/baspring/projects/independent/krillion/10_io/party_answers_L*.jsonl'):
     last = None
     for line in open(f, errors='replace'):
         try: d = json.loads(line)
